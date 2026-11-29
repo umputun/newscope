@@ -121,7 +121,7 @@ type ClassifyRequest struct {
 }
 
 // isReasoningModel checks if the model is a reasoning model that requires MaxCompletionTokens
-// instead of MaxTokens parameter (gpt-5, o1, o3, o4 models)
+// instead of MaxTokens parameter (gpt-5, gpt-6, o1, o3, o4 models)
 func isReasoningModel(model string) bool {
 	modelLower := strings.ToLower(model)
 
@@ -133,8 +133,19 @@ func isReasoningModel(model string) bool {
 		}
 	}
 
-	// check for gpt-5 models
-	return strings.Contains(modelLower, "gpt-5")
+	// check for gpt-5 and gpt-6 models
+	return strings.Contains(modelLower, "gpt-5") || strings.Contains(modelLower, "gpt-6")
+}
+
+// setTokenLimit sets the response token limit and temperature in the form the configured model accepts.
+// Reasoning models reject MaxTokens and any temperature but the default, so temperature stays unset for them.
+func (c *Classifier) setTokenLimit(req *openai.ChatCompletionRequest, maxTokens int, temperature float32) {
+	if isReasoningModel(c.config.Model) {
+		req.MaxCompletionTokens = maxTokens
+		return
+	}
+	req.MaxTokens = maxTokens
+	req.Temperature = temperature
 }
 
 // classify classifies articles using the provided request parameters (internal implementation)
@@ -176,17 +187,7 @@ func (c *Classifier) classify(ctx context.Context, req ClassifyRequest) ([]domai
 				},
 			}
 
-			// use MaxCompletionTokens for reasoning models (o1, o3, o4) and gpt-5 models
-			// these models require the new parameter instead of MaxTokens
-			// also, these models only support temperature=1 (default)
-			if isReasoningModel(c.config.Model) {
-				chatReq.MaxCompletionTokens = c.config.MaxTokens
-				// reasoning models only support temperature=1, don't set it explicitly
-				// the API will use the default value
-			} else {
-				chatReq.MaxTokens = c.config.MaxTokens
-				chatReq.Temperature = float32(c.config.Temperature)
-			}
+			c.setTokenLimit(&chatReq, c.config.MaxTokens, float32(c.config.Temperature))
 
 			// add JSON response format if enabled
 			if c.config.Classification.UseJSONMode {
@@ -511,7 +512,7 @@ func (c *Classifier) GeneratePreferenceSummary(ctx context.Context, feedback []d
 
 	sb.WriteString("Generate a preference summary that will help classify future articles more accurately.")
 
-	var summary string
+	var choice openai.ChatCompletionChoice
 
 	// use repeater for resilient API calls with exponential backoff
 	err := repeater.NewBackoff(5, time.Second,
@@ -520,9 +521,7 @@ func (c *Classifier) GeneratePreferenceSummary(ctx context.Context, feedback []d
 	).Do(ctx, func() error {
 		// create the chat completion request
 		req := openai.ChatCompletionRequest{
-			Model:       c.config.Model,
-			Temperature: 0.7,
-			MaxTokens:   500,
+			Model: c.config.Model,
 			Messages: []openai.ChatCompletionMessage{
 				{
 					Role:    openai.ChatMessageRoleSystem,
@@ -534,6 +533,7 @@ func (c *Classifier) GeneratePreferenceSummary(ctx context.Context, feedback []d
 				},
 			},
 		}
+		c.setTokenLimit(&req, 500, 0.7)
 
 		resp, err := c.client.CreateChatCompletion(ctx, req)
 		if err != nil {
@@ -544,7 +544,7 @@ func (c *Classifier) GeneratePreferenceSummary(ctx context.Context, feedback []d
 			return fmt.Errorf("no response from llm")
 		}
 
-		summary = resp.Choices[0].Message.Content
+		choice = resp.Choices[0]
 		return nil
 	})
 
@@ -552,7 +552,12 @@ func (c *Classifier) GeneratePreferenceSummary(ctx context.Context, feedback []d
 		return "", err
 	}
 
-	return summary, nil
+	// a summary cut by the token limit or left empty would replace the stored one
+	if choice.FinishReason == openai.FinishReasonLength || strings.TrimSpace(choice.Message.Content) == "" {
+		return "", fmt.Errorf("incomplete preference summary, finish reason %q", choice.FinishReason)
+	}
+
+	return choice.Message.Content, nil
 }
 
 // UpdatePreferenceSummary updates existing summary with new feedback
@@ -596,7 +601,7 @@ func (c *Classifier) UpdatePreferenceSummary(ctx context.Context, currentSummary
 
 	sb.WriteString("Generate an updated preference summary that incorporates these new insights.")
 
-	var updatedSummary string
+	var choice openai.ChatCompletionChoice
 
 	// use repeater for resilient API calls with exponential backoff
 	err := repeater.NewBackoff(5, time.Second,
@@ -605,9 +610,7 @@ func (c *Classifier) UpdatePreferenceSummary(ctx context.Context, currentSummary
 	).Do(ctx, func() error {
 		// create the chat completion request
 		req := openai.ChatCompletionRequest{
-			Model:       c.config.Model,
-			Temperature: 0.7,
-			MaxTokens:   500,
+			Model: c.config.Model,
 			Messages: []openai.ChatCompletionMessage{
 				{
 					Role:    openai.ChatMessageRoleSystem,
@@ -619,6 +622,7 @@ func (c *Classifier) UpdatePreferenceSummary(ctx context.Context, currentSummary
 				},
 			},
 		}
+		c.setTokenLimit(&req, 500, 0.7)
 
 		resp, err := c.client.CreateChatCompletion(ctx, req)
 		if err != nil {
@@ -629,7 +633,7 @@ func (c *Classifier) UpdatePreferenceSummary(ctx context.Context, currentSummary
 			return fmt.Errorf("no response from llm")
 		}
 
-		updatedSummary = resp.Choices[0].Message.Content
+		choice = resp.Choices[0]
 		return nil
 	})
 
@@ -637,5 +641,10 @@ func (c *Classifier) UpdatePreferenceSummary(ctx context.Context, currentSummary
 		return "", err
 	}
 
-	return updatedSummary, nil
+	// a summary cut by the token limit or left empty would overwrite the stored one
+	if choice.FinishReason == openai.FinishReasonLength || strings.TrimSpace(choice.Message.Content) == "" {
+		return "", fmt.Errorf("incomplete preference summary, finish reason %q", choice.FinishReason)
+	}
+
+	return choice.Message.Content, nil
 }

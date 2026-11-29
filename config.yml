@@ -33,7 +33,7 @@ llm:
   endpoint: "https://api.openai.com/v1" # OpenAI example
   
   api_key: "${OPENAI_API_KEY}"   # From environment
-  model: "gpt-5-nano"            # or "gpt-4o-mini"
+  model: "gpt-6-luna"            # or "gpt-6.1-sol"
   temperature: 0.3               # Lower = more consistent
   max_tokens: 10000               # Increased for summaries
   timeout: "30s"
