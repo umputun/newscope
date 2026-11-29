@@ -921,6 +921,9 @@ func TestIsReasoningModel(t *testing.T) {
 		{"O1-PREVIEW", true}, // case insensitive
 		{"o3-mini", true},
 		{"o4-turbo", true},
+		{"gpt-6-luna", true},
+		{"gpt-6.1-sol", true},
+		{"GPT-6.2-ASTRA", true},
 		{"gpt-4", false},
 		{"gpt-4o", false},
 		{"gpt-4o-mini", false},
@@ -1225,4 +1228,97 @@ func TestClassifier_CustomForbiddenPrefixes(t *testing.T) {
 	assert.True(t, classifier.hasForbiddenPrefix("The study shows that"))
 	assert.False(t, classifier.hasForbiddenPrefix("The article discusses")) // not in custom list
 	assert.False(t, classifier.hasForbiddenPrefix("Results indicate"))
+}
+
+func TestClassifier_PreferenceSummaryTokenParams(t *testing.T) {
+	feedback := []domain.FeedbackExample{{Title: "Go iterators", Feedback: domain.FeedbackLike, Topics: []string{"golang"}}}
+	calls := map[string]func(c *Classifier) (string, error){
+		"generate": func(c *Classifier) (string, error) {
+			return c.GeneratePreferenceSummary(context.Background(), feedback)
+		},
+		"update": func(c *Classifier) (string, error) {
+			return c.UpdatePreferenceSummary(context.Background(), "likes go", feedback)
+		},
+	}
+	tests := []struct {
+		model     string
+		reasoning bool
+	}{
+		{model: "gpt-5-nano", reasoning: true},
+		{model: "gpt-6-luna", reasoning: true},
+		{model: "gpt-4o", reasoning: false},
+	}
+
+	for _, tt := range tests {
+		for name, call := range calls {
+			t.Run(tt.model+"/"+name, func(t *testing.T) {
+				var reqBody map[string]any
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&reqBody))
+					resp := openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{
+						{Message: openai.ChatCompletionMessage{Content: "user likes go"}, FinishReason: openai.FinishReasonStop},
+					}}
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(resp)
+				}))
+				defer server.Close()
+
+				classifier := NewClassifier(config.LLMConfig{Endpoint: server.URL + "/v1", APIKey: "test-key", Model: tt.model})
+				summary, err := call(classifier)
+				require.NoError(t, err)
+				assert.Equal(t, "user likes go", summary)
+
+				if tt.reasoning {
+					assert.NotContains(t, reqBody, "max_tokens")
+					assert.NotContains(t, reqBody, "temperature")
+					assert.InDelta(t, 500, reqBody["max_completion_tokens"], 0.01)
+					return
+				}
+				assert.NotContains(t, reqBody, "max_completion_tokens")
+				assert.InDelta(t, 500, reqBody["max_tokens"], 0.01)
+				assert.InDelta(t, 0.7, reqBody["temperature"], 0.01)
+			})
+		}
+	}
+}
+
+func TestClassifier_PreferenceSummaryRejectsIncomplete(t *testing.T) {
+	feedback := []domain.FeedbackExample{{Title: "Go iterators", Feedback: domain.FeedbackLike, Topics: []string{"golang"}}}
+	calls := map[string]func(c *Classifier) (string, error){
+		"generate": func(c *Classifier) (string, error) {
+			return c.GeneratePreferenceSummary(context.Background(), feedback)
+		},
+		"update": func(c *Classifier) (string, error) {
+			return c.UpdatePreferenceSummary(context.Background(), "likes go", feedback)
+		},
+	}
+	tests := []struct {
+		name    string
+		content string
+		finish  openai.FinishReason
+	}{
+		{name: "cut by token limit", content: "user likes go and", finish: openai.FinishReasonLength},
+		{name: "empty content", content: "", finish: openai.FinishReasonStop},
+	}
+
+	for _, tt := range tests {
+		for name, call := range calls {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					resp := openai.ChatCompletionResponse{Choices: []openai.ChatCompletionChoice{
+						{Message: openai.ChatCompletionMessage{Content: tt.content}, FinishReason: tt.finish},
+					}}
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(resp)
+				}))
+				defer server.Close()
+
+				classifier := NewClassifier(config.LLMConfig{Endpoint: server.URL + "/v1", APIKey: "test-key", Model: "gpt-6-luna"})
+				summary, err := call(classifier)
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "incomplete preference summary")
+				assert.Empty(t, summary)
+			})
+		}
+	}
 }

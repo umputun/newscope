@@ -220,7 +220,7 @@ schedule:
 llm:
   endpoint: "https://api.openai.com/v1"
   api_key: "${OPENAI_API_KEY}"  # From environment
-  model: "gpt-5"  # or "gpt-4o-mini" for lower cost
+  model: "gpt-6.1-sol"  # or "gpt-6-luna" for lower cost
   temperature: 0.3
   max_tokens: 10000  # Maximum tokens in response (default: 500)
   classification:
