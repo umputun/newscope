@@ -133,12 +133,11 @@ func isReasoningModel(model string) bool {
 		}
 	}
 
-	// check for gpt-5 and gpt-6 models
 	return strings.Contains(modelLower, "gpt-5") || strings.Contains(modelLower, "gpt-6")
 }
 
-// setGenerationParams sets the response token limit and temperature in the form the configured model accepts.
-// Reasoning models reject MaxTokens and any temperature but the default, so temperature stays unset for them.
+// setGenerationParams sets the token limit and temperature. Reasoning models reject MaxTokens and
+// any non-default temperature, so they get MaxCompletionTokens and no temperature.
 func (c *Classifier) setGenerationParams(req *openai.ChatCompletionRequest, maxTokens int, temperature float32) {
 	if isReasoningModel(c.config.Model) {
 		req.MaxCompletionTokens = maxTokens
@@ -555,8 +554,8 @@ func (c *Classifier) GeneratePreferenceSummary(ctx context.Context, feedback []d
 	return c.summaryText(choice)
 }
 
-// summaryText returns the summary from a completion choice, or an error when the summary is unusable.
-// A summary cut by the token limit or left empty would replace the stored one, so both are rejected.
+// summaryText returns the summary text, rejecting one cut by the token limit or left empty
+// before a caller saves it over the stored summary.
 func (c *Classifier) summaryText(choice openai.ChatCompletionChoice) (string, error) {
 	if choice.FinishReason == openai.FinishReasonLength {
 		return "", fmt.Errorf("incomplete preference summary: cut by the token limit")
