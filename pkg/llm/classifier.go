@@ -137,9 +137,9 @@ func isReasoningModel(model string) bool {
 	return strings.Contains(modelLower, "gpt-5") || strings.Contains(modelLower, "gpt-6")
 }
 
-// setTokenLimit sets the response token limit and temperature in the form the configured model accepts.
+// setGenerationParams sets the response token limit and temperature in the form the configured model accepts.
 // Reasoning models reject MaxTokens and any temperature but the default, so temperature stays unset for them.
-func (c *Classifier) setTokenLimit(req *openai.ChatCompletionRequest, maxTokens int, temperature float32) {
+func (c *Classifier) setGenerationParams(req *openai.ChatCompletionRequest, maxTokens int, temperature float32) {
 	if isReasoningModel(c.config.Model) {
 		req.MaxCompletionTokens = maxTokens
 		return
@@ -187,7 +187,7 @@ func (c *Classifier) classify(ctx context.Context, req ClassifyRequest) ([]domai
 				},
 			}
 
-			c.setTokenLimit(&chatReq, c.config.MaxTokens, float32(c.config.Temperature))
+			c.setGenerationParams(&chatReq, c.config.MaxTokens, float32(c.config.Temperature))
 
 			// add JSON response format if enabled
 			if c.config.Classification.UseJSONMode {
@@ -533,7 +533,7 @@ func (c *Classifier) GeneratePreferenceSummary(ctx context.Context, feedback []d
 				},
 			},
 		}
-		c.setTokenLimit(&req, 500, 0.7)
+		c.setGenerationParams(&req, 500, 0.7)
 
 		resp, err := c.client.CreateChatCompletion(ctx, req)
 		if err != nil {
@@ -552,11 +552,18 @@ func (c *Classifier) GeneratePreferenceSummary(ctx context.Context, feedback []d
 		return "", err
 	}
 
-	// a summary cut by the token limit or left empty would replace the stored one
-	if choice.FinishReason == openai.FinishReasonLength || strings.TrimSpace(choice.Message.Content) == "" {
-		return "", fmt.Errorf("incomplete preference summary, finish reason %q", choice.FinishReason)
-	}
+	return c.summaryText(choice)
+}
 
+// summaryText returns the summary from a completion choice, or an error when the summary is unusable.
+// A summary cut by the token limit or left empty would replace the stored one, so both are rejected.
+func (c *Classifier) summaryText(choice openai.ChatCompletionChoice) (string, error) {
+	if choice.FinishReason == openai.FinishReasonLength {
+		return "", fmt.Errorf("incomplete preference summary: cut by the token limit")
+	}
+	if strings.TrimSpace(choice.Message.Content) == "" {
+		return "", fmt.Errorf("incomplete preference summary: empty content, finish reason %q", choice.FinishReason)
+	}
 	return choice.Message.Content, nil
 }
 
@@ -622,7 +629,7 @@ func (c *Classifier) UpdatePreferenceSummary(ctx context.Context, currentSummary
 				},
 			},
 		}
-		c.setTokenLimit(&req, 500, 0.7)
+		c.setGenerationParams(&req, 500, 0.7)
 
 		resp, err := c.client.CreateChatCompletion(ctx, req)
 		if err != nil {
@@ -641,10 +648,5 @@ func (c *Classifier) UpdatePreferenceSummary(ctx context.Context, currentSummary
 		return "", err
 	}
 
-	// a summary cut by the token limit or left empty would overwrite the stored one
-	if choice.FinishReason == openai.FinishReasonLength || strings.TrimSpace(choice.Message.Content) == "" {
-		return "", fmt.Errorf("incomplete preference summary, finish reason %q", choice.FinishReason)
-	}
-
-	return choice.Message.Content, nil
+	return c.summaryText(choice)
 }
