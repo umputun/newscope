@@ -32,7 +32,7 @@ github.com/forPelevin/gomoji
 # github.com/go-pkgz/lgr v0.12.1
 ## explicit; go 1.21
 github.com/go-pkgz/lgr
-# github.com/go-pkgz/repeater/v2 v2.2.0
+# github.com/go-pkgz/repeater/v2 v2.3.0
 ## explicit; go 1.23
 github.com/go-pkgz/repeater/v2
 # github.com/go-pkgz/rest v1.24.0
