@@ -40,7 +40,7 @@ github.com/go-pkgz/repeater/v2
 github.com/go-pkgz/rest
 github.com/go-pkgz/rest/logger
 github.com/go-pkgz/rest/realip
-# github.com/go-pkgz/routegroup v1.6.0
+# github.com/go-pkgz/routegroup v1.6.3
 ## explicit; go 1.23
 github.com/go-pkgz/routegroup
 # github.com/go-shiori/dom v0.0.0-20230515143342-73569d674e1c
