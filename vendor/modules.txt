@@ -29,7 +29,7 @@ github.com/fatih/color
 # github.com/forPelevin/gomoji v1.4.1
 ## explicit; go 1.19
 github.com/forPelevin/gomoji
-# github.com/go-pkgz/lgr v0.12.1
+# github.com/go-pkgz/lgr v0.14.0
 ## explicit; go 1.21
 github.com/go-pkgz/lgr
 # github.com/go-pkgz/repeater/v2 v2.3.0
