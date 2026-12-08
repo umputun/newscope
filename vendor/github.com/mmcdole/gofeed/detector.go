@@ -5,9 +5,8 @@ import (
 	"io"
 	"strings"
 
-	jsoniter "github.com/json-iterator/go"
 	"github.com/mmcdole/gofeed/internal/shared"
-	xpp "github.com/mmcdole/goxpp"
+	xpp "github.com/mmcdole/goxpp/v2"
 )
 
 // FeedType represents one of the possible feed
@@ -26,55 +25,55 @@ const (
 	FeedTypeJSON
 )
 
-// DetectFeedType attempts to determine the type of feed
-// by looking for specific xml elements unique to the
-// various feed types.
+// DetectFeedType attempts to determine the type of feed by looking for an XML
+// root element or the start of a JSON object within the leading detection
+// window. It does not validate the entire document; the selected format parser
+// performs full validation. It returns FeedTypeUnknown when the reader fails
+// before the type can be determined.
 func DetectFeedType(feed io.Reader) FeedType {
-	buffer := new(bytes.Buffer)
-	buffer.ReadFrom(feed)
+	buf := make([]byte, detectionPeekSize)
+	n, err := io.ReadFull(feed, buf)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return FeedTypeUnknown
+	}
+	return detectFeedType(buf[:n], "")
+}
 
-	var firstChar byte
-	loop: for {
-		ch, err := buffer.ReadByte()
+func detectFeedType(data []byte, contentType string) FeedType {
+	if isJSONPrefix(data) {
+		return FeedTypeJSON
+	}
+
+	p := shared.NewXMLParser(shared.NewXMLReader(bytes.NewReader(data), contentType))
+	for {
+		event, err := p.Next()
 		if err != nil {
 			return FeedTypeUnknown
 		}
-		// ignore leading whitespace & byte order marks
-		switch ch {
-		case ' ', '\r', '\n', '\t':
-		case 0xFE, 0xFF, 0x00, 0xEF, 0xBB, 0xBF:  // utf 8-16-32 bom
-		default:
-			firstChar = ch
-			buffer.UnreadByte()
-			break loop
-		}
-	}
-
-	if firstChar == '<' {
-		// Check if it's an XML based feed
-		p := xpp.NewXMLPullParser(bytes.NewReader(buffer.Bytes()), false, shared.NewReaderLabel)
-
-		_, err := shared.FindRoot(p)
-		if err != nil {
+		switch event {
+		case xpp.Text:
+			if strings.TrimSpace(p.Text()) != "" {
+				return FeedTypeUnknown
+			}
+		case xpp.StartTag:
+			switch strings.ToLower(p.Name()) {
+			case "rdf", "rss":
+				return FeedTypeRSS
+			case "feed":
+				return FeedTypeAtom
+			default:
+				return FeedTypeUnknown
+			}
+		case xpp.EndDocument:
 			return FeedTypeUnknown
 		}
-
-		name := strings.ToLower(p.Name)
-		switch name {
-		case "rdf":
-			return FeedTypeRSS
-		case "rss":
-			return FeedTypeRSS
-		case "feed":
-			return FeedTypeAtom
-		default:
-			return FeedTypeUnknown
-		}
-	} else if firstChar == '{' {
-		// Check if document is valid JSON
-		if jsoniter.Valid(buffer.Bytes()) {
-			return FeedTypeJSON
-		}
 	}
-	return FeedTypeUnknown
+}
+
+// isJSONPrefix reports whether data begins with a JSON object, allowing a
+// single optional leading UTF-8 BOM and ASCII whitespace (RFC 8259).
+func isJSONPrefix(data []byte) bool {
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	data = bytes.TrimLeft(data, " \r\n\t")
+	return len(data) > 0 && data[0] == '{'
 }
