@@ -143,7 +143,8 @@ func (c *Classifier) setGenerationParams(req *openai.ChatCompletionRequest, maxT
 		req.MaxCompletionTokens = maxTokens
 		return
 	}
-	req.MaxTokens = maxTokens
+	// OpenAI-compatible servers such as Ollama read max_tokens, so non-reasoning models keep it
+	req.MaxTokens = maxTokens //nolint:staticcheck // deprecated in go-openai in favor of MaxCompletionTokens
 	req.Temperature = temperature
 }
 
