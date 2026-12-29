@@ -2,6 +2,7 @@ package feed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/umputun/newscope/pkg/domain"
 )
+
+const maxFeedSize = 10 * 1024 * 1024
 
 // Parser parses RSS/Atom feeds
 type Parser struct {
@@ -42,9 +45,12 @@ func (p *Parser) Parse(ctx context.Context, url string) (*domain.ParsedFeed, err
 	}
 	defer body.Close()
 
-	// parse feed
+	// parse from the stream, the xml parsers stop at the closing tag and do not wait for the end of the body
 	parser := gofeed.NewParser()
-	feed, err := parser.Parse(body)
+	feed, err := parser.Parse(http.MaxBytesReader(nil, body, maxFeedSize))
+	if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
+		return nil, fmt.Errorf("feed is larger than %d bytes", maxFeedSize)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("parse feed: %w", err)
 	}
