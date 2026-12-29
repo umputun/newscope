@@ -43,9 +43,9 @@
                 <div class="rss-feed-info">
                     <h4>{{.Topic}} Articles <span class="topic-stats">(Avg: {{printf "%.1f" .AvgScore}}/10, {{.ItemCount}} articles)</span></h4>
                     <p>AI-curated articles about {{.Topic}} - highest quality topic with average score {{printf "%.1f" .AvgScore}}/10</p>
-                    <code class="rss-url">/rss/{{.Topic}}</code>
+                    <code class="rss-url">/rss/{{pathEscape .Topic}}</code>
                 </div>
-                <button class="btn-copy" data-copy="/rss/{{.Topic}}" title="Copy RSS URL">📋</button>
+                <button class="btn-copy" data-copy="/rss/{{pathEscape .Topic}}" title="Copy RSS URL">📋</button>
             </div>
             {{end}}
         </div>
@@ -77,7 +77,7 @@
                             hx-trigger="change"
                             hx-include="#rss-score"
                             hx-target="#generated-rss-url"
-                            hx-swap="innerHTML">
+                            hx-swap="textContent">
                         <option value="">All Topics</option>
                         {{range .AllTopics}}
                         <option value="{{.}}">{{.}}</option>
@@ -92,7 +92,7 @@
                            hx-trigger="input changed delay:500ms"
                            hx-include="#rss-topic"
                            hx-target="#generated-rss-url"
-                           hx-swap="innerHTML">
+                           hx-swap="textContent">
                     <span id="rss-score-value">5.0</span>
                 </div>
             </div>
