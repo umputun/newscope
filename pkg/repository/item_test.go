@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -205,6 +206,18 @@ func TestItemRepository_GetUnclassifiedItemIDs(t *testing.T) {
 	ids, err = repos.Item.GetUnclassifiedItemIDs(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, []int64{newerItem.ID, unclassifiedItem.ID}, ids)
+
+	notExtracted := &domain.Item{FeedID: testFeed.ID, GUID: "not-extracted", Title: "Not Extracted",
+		Link: "https://example.com/not-extracted", Published: time.Now().Add(2 * time.Hour)}
+	require.NoError(t, repos.Item.CreateItem(context.Background(), notExtracted))
+	failed := &domain.Item{FeedID: testFeed.ID, GUID: "failed", Title: "Failed Extraction",
+		Link: "https://example.com/failed", Published: time.Now().Add(3 * time.Hour)}
+	require.NoError(t, repos.Item.CreateItem(context.Background(), failed))
+	require.NoError(t, repos.Item.UpdateItemExtraction(context.Background(), failed.ID, &domain.ExtractedContent{Error: "status 403"}))
+
+	ids, err = repos.Item.GetUnclassifiedItemIDs(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int64{failed.ID, notExtracted.ID, newerItem.ID, unclassifiedItem.ID}, ids)
 }
 
 func TestItemRepository_GetItemIDsNeedingExtraction(t *testing.T) {
@@ -278,7 +291,7 @@ func TestItemRepository_GetItemWithExtractedContent(t *testing.T) {
 	res, err := repos.Item.GetItemWithExtractedContent(context.Background(), item.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "feed content", res.Content)
-	assert.False(t, res.ContentExtracted)
+	assert.False(t, res.ExtractionTried)
 
 	require.NoError(t, repos.Item.UpdateItemExtraction(context.Background(), item.ID,
 		&domain.ExtractedContent{PlainText: "article text"}))
@@ -286,19 +299,19 @@ func TestItemRepository_GetItemWithExtractedContent(t *testing.T) {
 	res, err = repos.Item.GetItemWithExtractedContent(context.Background(), item.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "article text", res.Content)
-	assert.True(t, res.ContentExtracted)
+	assert.True(t, res.ExtractionTried)
 
 	res, err = repos.Item.GetItem(context.Background(), item.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "feed content", res.Content)
-	assert.False(t, res.ContentExtracted)
+	assert.True(t, res.ExtractionTried)
 	assert.False(t, res.Classified)
 
 	require.NoError(t, repos.Item.UpdateItemClassification(context.Background(), item.ID, &domain.Classification{Score: 5}))
 
 	res, err = repos.Item.GetItemWithExtractedContent(context.Background(), item.ID)
 	require.NoError(t, err)
-	assert.True(t, res.ContentExtracted)
+	assert.True(t, res.ExtractionTried)
 	assert.True(t, res.Classified)
 }
 
@@ -682,6 +695,30 @@ func TestItemRepository_DeleteOldItems(t *testing.T) {
 	assert.True(t, remainingGUIDs["recent-low-score"]) // too recent
 	assert.True(t, remainingGUIDs["old-threshold"])    // score at threshold
 	assert.True(t, remainingGUIDs["old-low-disliked"]) // has feedback
+}
+
+func TestItemRepository_DeleteOldItems_KeepsUnclassified(t *testing.T) {
+	repos, cleanup := setupTestDB(t)
+	defer cleanup()
+	testFeed := createTestFeed(t, repos, "Test Feed")
+
+	published := time.Now().Add(-10 * 24 * time.Hour)
+	unclassified := &domain.Item{FeedID: testFeed.ID, GUID: "unclassified", Title: "Unclassified",
+		Link: "https://example.com/unclassified", Published: published}
+	zeroScore := &domain.Item{FeedID: testFeed.ID, GUID: "zero-score", Title: "Zero Score",
+		Link: "https://example.com/zero-score", Published: published}
+	require.NoError(t, repos.Item.CreateItem(context.Background(), unclassified))
+	require.NoError(t, repos.Item.CreateItem(context.Background(), zeroScore))
+	require.NoError(t, repos.Item.UpdateItemClassification(context.Background(), zeroScore.ID, &domain.Classification{Score: 0}))
+
+	deleted, err := repos.Item.DeleteOldItems(context.Background(), 7*24*time.Hour, 5.0)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deleted)
+
+	_, err = repos.Item.GetItem(context.Background(), unclassified.ID)
+	require.NoError(t, err)
+	_, err = repos.Item.GetItem(context.Background(), zeroScore.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 func TestItemRepository_DeleteOldItems_NoItems(t *testing.T) {

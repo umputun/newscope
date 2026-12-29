@@ -23,8 +23,8 @@ type Item struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 
-	ContentExtracted bool // set when Content holds the saved article text, not the content from the feed
-	Classified       bool
+	ExtractionTried bool // ExtractionTried is set after a failed extraction too
+	Classified      bool
 }
 
 // ExtractedContent represents extracted article content

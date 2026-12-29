@@ -1702,6 +1702,62 @@ func TestScheduler_StartupExtractsOnlyItemsWithoutSavedText(t *testing.T) {
 	assert.Equal(t, saved.Link, extractor.ExtractCalls()[1].URL)
 }
 
+// an llm failure must not hide items that have no saved article text for good.
+func TestScheduler_StartupScoresItemsWithFailedExtraction(t *testing.T) {
+	repos := setupTestRepos(t)
+	noText := createPendingItem(t, repos, 1, "")
+	oldText := createPendingItem(t, repos, 2, "saved text")
+	for _, id := range []int64{noText.ID, oldText.ID} {
+		require.NoError(t, repos.Item.UpdateItemExtraction(t.Context(), id, &domain.ExtractedContent{Error: "status 403"}))
+	}
+	fresh := createPendingItem(t, repos, 3, "")
+	extractor, classifier := newTextExtractor("new text"), newFailingClassifier()
+	s := newRepoScheduler(repos, extractor, classifier)
+
+	processPending(t, s, s.findPendingItems(t.Context()))
+
+	assert.Equal(t, map[string][]string{noText.GUID: {"feed content"}, oldText.GUID: {"saved text"}, fresh.GUID: {"new text"}},
+		classifiedContents(classifier))
+	require.Len(t, extractor.ExtractCalls(), 1)
+	assert.Equal(t, fresh.Link, extractor.ExtractCalls()[0].URL)
+
+	require.NoError(t, s.ExtractContentNow(t.Context(), noText.ID))
+	require.Len(t, extractor.ExtractCalls(), 2)
+	assert.Equal(t, noText.Link, extractor.ExtractCalls()[1].URL)
+}
+
+func TestScheduler_StartupSkipsScoredItemsWithFailedExtraction(t *testing.T) {
+	repos := setupTestRepos(t)
+	item := createPendingItem(t, repos, 1, "")
+	require.NoError(t, repos.Item.UpdateItemExtraction(t.Context(), item.ID, &domain.ExtractedContent{Error: "status 403"}))
+	classifier := &mocks.ClassifierMock{
+		ClassifyItemsFunc: func(_ context.Context, req llm.ClassifyRequest) ([]domain.Classification, error) {
+			return []domain.Classification{{GUID: req.Articles[0].GUID, Score: 0}}, nil
+		},
+	}
+	extractor := newTextExtractor("new text")
+	s := newRepoScheduler(repos, extractor, classifier)
+
+	processPending(t, s, s.findPendingItems(t.Context()))
+	require.Len(t, classifier.ClassifyItemsCalls(), 1)
+
+	assert.Empty(t, s.findPendingItems(t.Context()))
+	assert.Empty(t, extractor.ExtractCalls())
+}
+
+func TestScheduler_StartupScoresItemsWithExtractionDisabled(t *testing.T) {
+	repos := setupTestRepos(t)
+	item := createPendingItem(t, repos, 1, "")
+	scored := createPendingItem(t, repos, 2, "")
+	require.NoError(t, repos.Item.UpdateItemClassification(t.Context(), scored.ID, &domain.Classification{Score: 5}))
+	classifier := newFailingClassifier()
+	s := newRepoScheduler(repos, nil, classifier)
+
+	processPending(t, s, s.findPendingItems(t.Context()))
+
+	assert.Equal(t, map[string][]string{item.GUID: {"feed content"}}, classifiedContents(classifier))
+}
+
 func TestScheduler_StartupKeepsTextSavedAfterSnapshot(t *testing.T) {
 	repos := setupTestRepos(t)
 	item := createPendingItem(t, repos, 1, "")
@@ -1709,7 +1765,7 @@ func TestScheduler_StartupKeepsTextSavedAfterSnapshot(t *testing.T) {
 	s := newRepoScheduler(repos, extractor, classifier)
 
 	pending := s.findPendingItems(t.Context())
-	require.Equal(t, []int64{item.ID}, pending.needExtraction)
+	require.Equal(t, []int64{item.ID}, pending)
 	require.NoError(t, repos.Item.UpdateItemExtraction(t.Context(), item.ID, &domain.ExtractedContent{PlainText: "saved text"}))
 	processPending(t, s, pending)
 
@@ -1725,7 +1781,7 @@ func TestScheduler_StartupSkipsItemsProcessedAfterSnapshot(t *testing.T) {
 	s := newRepoScheduler(repos, extractor, classifier)
 
 	pending := s.findPendingItems(t.Context())
-	require.Len(t, pending.needExtraction, 2)
+	require.Len(t, pending, 2)
 	require.NoError(t, repos.Item.UpdateItemExtraction(t.Context(), done.ID, &domain.ExtractedContent{PlainText: "saved text"}))
 	for _, id := range []int64{done.ID, noText.ID} {
 		require.NoError(t, repos.Item.UpdateItemClassification(t.Context(), id, &domain.Classification{Score: 5}))
@@ -1774,7 +1830,7 @@ func TestScheduler_ProcessExistingItemsStopsWhileQueueing(t *testing.T) {
 	s.wg.Add(1)
 	go func() {
 		defer close(done)
-		s.processExistingItems(ctx, make(chan domain.Item), pendingItems{unclassified: []int64{1}})
+		s.processExistingItems(ctx, make(chan domain.Item), []int64{1})
 	}()
 
 	<-loaded
@@ -1834,7 +1890,7 @@ func newRepoScheduler(repos *repository.Repositories, extractor Extractor, class
 	})
 }
 
-func processPending(t *testing.T, s *Scheduler, pending pendingItems) {
+func processPending(t *testing.T, s *Scheduler, pending []int64) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
