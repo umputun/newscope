@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/umputun/newscope/pkg/content"
 	"github.com/umputun/newscope/pkg/domain"
 	"github.com/umputun/newscope/pkg/llm"
+	"github.com/umputun/newscope/pkg/repository"
 	"github.com/umputun/newscope/pkg/scheduler/mocks"
 )
 
@@ -25,12 +28,12 @@ func setupBasicItemManagerMocks(itemManager *mocks.ItemManagerMock) {
 		return nil
 	}
 
-	itemManager.GetUnclassifiedItemsFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-		return []domain.Item{}, nil
+	itemManager.GetUnclassifiedItemIDsFunc = func(ctx context.Context) ([]int64, error) {
+		return nil, nil
 	}
 
-	itemManager.GetItemsNeedingExtractionFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-		return []domain.Item{}, nil
+	itemManager.GetItemIDsNeedingExtractionFunc = func(ctx context.Context) ([]int64, error) {
+		return nil, nil
 	}
 
 	itemManager.GetItemWithExtractedContentFunc = func(ctx context.Context, id int64) (*domain.Item, error) {
@@ -1463,12 +1466,21 @@ func TestScheduler_ProcessExistingItems(t *testing.T) {
 			{ID: 5, Title: "Item 5", Link: "http://example.com/5", Content: "Extracted content 5"},
 		}
 
-		itemManager.GetItemsNeedingExtractionFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-			return itemsNeedingExtraction, nil
+		itemManager.GetItemIDsNeedingExtractionFunc = func(ctx context.Context) ([]int64, error) {
+			return []int64{1, 2}, nil
 		}
 
-		itemManager.GetUnclassifiedItemsFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-			return unclassifiedItems, nil
+		itemManager.GetUnclassifiedItemIDsFunc = func(ctx context.Context) ([]int64, error) {
+			return []int64{3, 4, 5}, nil
+		}
+
+		itemManager.GetItemFunc = func(ctx context.Context, id int64) (*domain.Item, error) {
+			for _, item := range itemsNeedingExtraction {
+				if item.ID == id {
+					return &item, nil
+				}
+			}
+			return nil, fmt.Errorf("item not found")
 		}
 
 		itemManager.GetItemWithExtractedContentFunc = func(ctx context.Context, id int64) (*domain.Item, error) {
@@ -1489,7 +1501,7 @@ func TestScheduler_ProcessExistingItems(t *testing.T) {
 		processCh := make(chan domain.Item, 10)
 		scheduler.wg.Add(1)
 
-		go scheduler.processExistingItems(ctx, processCh)
+		go scheduler.processExistingItems(ctx, processCh, scheduler.findPendingItems(ctx))
 
 		// collect all items sent to processing channel
 		var processedItems []domain.Item
@@ -1536,11 +1548,11 @@ func TestScheduler_ProcessExistingItems(t *testing.T) {
 
 		itemManager := &mocks.ItemManagerMock{}
 
-		itemManager.GetItemsNeedingExtractionFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
+		itemManager.GetItemIDsNeedingExtractionFunc = func(ctx context.Context) ([]int64, error) {
 			return nil, fmt.Errorf("database error")
 		}
 
-		itemManager.GetUnclassifiedItemsFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
+		itemManager.GetUnclassifiedItemIDsFunc = func(ctx context.Context) ([]int64, error) {
 			return nil, fmt.Errorf("database error")
 		}
 
@@ -1552,7 +1564,7 @@ func TestScheduler_ProcessExistingItems(t *testing.T) {
 		processCh := make(chan domain.Item, 10)
 		scheduler.wg.Add(1)
 
-		go scheduler.processExistingItems(ctx, processCh)
+		go scheduler.processExistingItems(ctx, processCh, scheduler.findPendingItems(ctx))
 
 		// wait briefly for function to complete
 		time.Sleep(50 * time.Millisecond)
@@ -1573,11 +1585,11 @@ func TestScheduler_ProcessExistingItems(t *testing.T) {
 		defer cancel()
 
 		itemManager := &mocks.ItemManagerMock{}
-		itemManager.GetItemsNeedingExtractionFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-			return []domain.Item{{ID: 1, Title: "Item 1", Link: "http://example.com/1"}}, nil
+		itemManager.GetItemIDsNeedingExtractionFunc = func(ctx context.Context) ([]int64, error) {
+			return []int64{1}, nil
 		}
-		itemManager.GetUnclassifiedItemsFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-			return []domain.Item{}, nil
+		itemManager.GetUnclassifiedItemIDsFunc = func(ctx context.Context) ([]int64, error) {
+			return nil, nil
 		}
 
 		scheduler := &Scheduler{itemManager: itemManager, extractionEnabled: false}
@@ -1585,15 +1597,13 @@ func TestScheduler_ProcessExistingItems(t *testing.T) {
 		processCh := make(chan domain.Item, 10)
 		scheduler.wg.Add(1)
 
-		go scheduler.processExistingItems(ctx, processCh)
+		go scheduler.processExistingItems(ctx, processCh, scheduler.findPendingItems(ctx))
 
 		time.Sleep(50 * time.Millisecond)
 		cancel()
 		scheduler.wg.Wait()
 
-		// items needing extraction are never marked as extracted with extraction disabled,
-		// so querying them would loop forever
-		assert.Empty(t, itemManager.GetItemsNeedingExtractionCalls())
+		assert.Empty(t, itemManager.GetItemIDsNeedingExtractionCalls())
 		select {
 		case <-processCh:
 			t.Fatal("no items should have been sent for processing")
@@ -1607,12 +1617,12 @@ func TestScheduler_ProcessExistingItems(t *testing.T) {
 
 		itemManager := &mocks.ItemManagerMock{}
 
-		itemManager.GetItemsNeedingExtractionFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-			return []domain.Item{}, nil
+		itemManager.GetItemIDsNeedingExtractionFunc = func(ctx context.Context) ([]int64, error) {
+			return nil, nil
 		}
 
-		itemManager.GetUnclassifiedItemsFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-			return []domain.Item{}, nil
+		itemManager.GetUnclassifiedItemIDsFunc = func(ctx context.Context) ([]int64, error) {
+			return nil, nil
 		}
 
 		scheduler := &Scheduler{
@@ -1623,7 +1633,7 @@ func TestScheduler_ProcessExistingItems(t *testing.T) {
 		processCh := make(chan domain.Item, 10)
 		scheduler.wg.Add(1)
 
-		go scheduler.processExistingItems(ctx, processCh)
+		go scheduler.processExistingItems(ctx, processCh, scheduler.findPendingItems(ctx))
 
 		// wait briefly for function to complete
 		time.Sleep(50 * time.Millisecond)
@@ -1658,4 +1668,133 @@ func TestNewScheduler_ExtractionDisabled(t *testing.T) {
 	err := s.ExtractContentNow(context.Background(), 1)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "disabled")
+}
+
+// startup kept re-reading the same first 100 unclassified items while the llm was failing.
+func TestScheduler_StartupQueuesEachItemOnce(t *testing.T) {
+	const total = 150
+	repos := setupTestRepos(t)
+	for i := range total {
+		createPendingItem(t, repos, i, "saved text")
+	}
+	extractor, classifier := newTextExtractor("new text"), newFailingClassifier()
+
+	processPending(t, newRepoScheduler(repos, extractor, classifier))
+
+	assert.Len(t, classifier.ClassifyItemsCalls(), total/10)
+	contents := classifiedContents(classifier)
+	assert.Len(t, contents, total)
+	for guid, c := range contents {
+		require.Equal(t, []string{"saved text"}, c, "item %s", guid)
+	}
+	assert.Empty(t, extractor.ExtractCalls())
+}
+
+func TestScheduler_StartupExtractsOnlyItemsWithoutSavedText(t *testing.T) {
+	repos := setupTestRepos(t)
+	saved := createPendingItem(t, repos, 1, "saved text")
+	pending := createPendingItem(t, repos, 2, "")
+	extractor, classifier := newTextExtractor("new text"), newFailingClassifier()
+	s := newRepoScheduler(repos, extractor, classifier)
+
+	processPending(t, s)
+
+	require.Len(t, extractor.ExtractCalls(), 1)
+	assert.Equal(t, pending.Link, extractor.ExtractCalls()[0].URL)
+	assert.Equal(t, map[string][]string{saved.GUID: {"saved text"}, pending.GUID: {"new text"}},
+		classifiedContents(classifier))
+
+	require.NoError(t, s.ExtractContentNow(t.Context(), saved.ID))
+	require.Len(t, extractor.ExtractCalls(), 2)
+	assert.Equal(t, saved.Link, extractor.ExtractCalls()[1].URL)
+}
+
+// stopping during startup panicked with a send on the channel this worker had closed.
+func TestScheduler_FeedUpdateWorkerKeepsSharedChannelOpen(t *testing.T) {
+	feedManager := &mocks.FeedManagerMock{
+		GetFeedsFunc: func(context.Context, bool) ([]domain.Feed, error) { return nil, nil },
+	}
+	s := NewScheduler(Params{FeedManager: feedManager, UpdateInterval: time.Hour, MaxWorkers: 1})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	processCh := make(chan domain.Item, 1)
+	s.wg.Add(1)
+	s.feedUpdateWorker(ctx, processCh)
+
+	assert.NotPanics(t, func() { processCh <- domain.Item{ID: 1} })
+}
+
+func setupTestRepos(t *testing.T) *repository.Repositories {
+	t.Helper()
+	dsn := "file:" + filepath.Join(t.TempDir(), "test.db") + "?mode=rwc&_txlock=immediate"
+	repos, err := repository.NewRepositories(t.Context(), repository.Config{DSN: dsn, MaxOpenConns: 1})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, repos.Close()) })
+	require.NoError(t, repos.Feed.CreateFeed(t.Context(), &domain.Feed{URL: "http://example.com/feed", Title: "feed"}))
+	return repos
+}
+
+func createPendingItem(t *testing.T, repos *repository.Repositories, n int, savedText string) *domain.Item {
+	t.Helper()
+	item := &domain.Item{
+		FeedID: 1, GUID: fmt.Sprintf("guid-%d", n), Title: fmt.Sprintf("title %d", n),
+		Link: fmt.Sprintf("http://example.com/%d", n), Content: "feed content", Published: time.Now(),
+	}
+	require.NoError(t, repos.Item.CreateItem(t.Context(), item))
+	if savedText != "" {
+		require.NoError(t, repos.Item.UpdateItemExtraction(t.Context(), item.ID, &domain.ExtractedContent{PlainText: savedText}))
+	}
+	return item
+}
+
+func newRepoScheduler(repos *repository.Repositories, extractor Extractor, classifier Classifier) *Scheduler {
+	return NewScheduler(Params{
+		FeedManager: repos.Feed, ItemManager: repos.Item, ClassificationManager: repos.Classification,
+		SettingManager: repos.Setting, Parser: &mocks.ParserMock{}, Extractor: extractor, Classifier: classifier,
+		UpdateInterval: time.Hour, MaxWorkers: 1,
+		RetryAttempts: 2, RetryInitialDelay: time.Millisecond, RetryMaxDelay: time.Millisecond,
+	})
+}
+
+func processPending(t *testing.T, s *Scheduler) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	processCh := make(chan domain.Item, defaultChannelBufferSize)
+	pending := s.findPendingItems(ctx)
+	s.wg.Add(1)
+	go func() {
+		defer close(processCh)
+		s.processExistingItems(ctx, processCh, pending)
+	}()
+	s.feedProcessor.ProcessingWorker(ctx, processCh)
+	require.NoError(t, ctx.Err(), "startup processing did not finish")
+}
+
+func newTextExtractor(text string) *mocks.ExtractorMock {
+	return &mocks.ExtractorMock{
+		ExtractFunc: func(context.Context, string) (*content.ExtractResult, error) {
+			return &content.ExtractResult{Content: text, RichContent: text}, nil
+		},
+	}
+}
+
+func newFailingClassifier() *mocks.ClassifierMock {
+	return &mocks.ClassifierMock{
+		ClassifyItemsFunc: func(context.Context, llm.ClassifyRequest) ([]domain.Classification, error) {
+			return nil, errors.New("llm is down")
+		},
+	}
+}
+
+func classifiedContents(classifier *mocks.ClassifierMock) map[string][]string {
+	res := map[string][]string{}
+	for _, call := range classifier.ClassifyItemsCalls() {
+		for _, a := range call.Req.Articles {
+			res[a.GUID] = append(res[a.GUID], a.Content)
+		}
+	}
+	return res
 }

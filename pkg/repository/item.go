@@ -167,49 +167,35 @@ func (r *ItemRepository) GetItems(ctx context.Context, limit int, minScore float
 	return items, nil
 }
 
-// GetUnclassifiedItems retrieves items that need classification
-func (r *ItemRepository) GetUnclassifiedItems(ctx context.Context, limit int) ([]domain.Item, error) {
+// GetUnclassifiedItemIDs returns ids of all items with extracted content that still need classification, newest first
+func (r *ItemRepository) GetUnclassifiedItemIDs(ctx context.Context) ([]int64, error) {
 	query := `
-		SELECT * FROM items 
+		SELECT id FROM items
 		WHERE classified_at IS NULL
 		AND extracted_content != ''
 		AND extraction_error = ''
 		ORDER BY published DESC
-		LIMIT ?
 	`
-	var sqlItems []itemSQL
-	err := r.db.SelectContext(ctx, &sqlItems, query, limit)
-	if err != nil {
-		return nil, fmt.Errorf("get unclassified items: %w", err)
+	var ids []int64
+	if err := r.db.SelectContext(ctx, &ids, query); err != nil {
+		return nil, fmt.Errorf("get unclassified item ids: %w", err)
 	}
-
-	items := make([]domain.Item, len(sqlItems))
-	for i, item := range sqlItems {
-		items[i] = *r.toDomainItem(&item)
-	}
-	return items, nil
+	return ids, nil
 }
 
-// GetItemsNeedingExtraction retrieves items that need content extraction
-func (r *ItemRepository) GetItemsNeedingExtraction(ctx context.Context, limit int) ([]domain.Item, error) {
+// GetItemIDsNeedingExtraction returns ids of all items that need content extraction, newest first
+func (r *ItemRepository) GetItemIDsNeedingExtraction(ctx context.Context) ([]int64, error) {
 	query := `
-		SELECT * FROM items 
+		SELECT id FROM items
 		WHERE extracted_at IS NULL
 		AND extraction_error = ''
 		ORDER BY published DESC
-		LIMIT ?
 	`
-	var sqlItems []itemSQL
-	err := r.db.SelectContext(ctx, &sqlItems, query, limit)
-	if err != nil {
-		return nil, fmt.Errorf("get items needing extraction: %w", err)
+	var ids []int64
+	if err := r.db.SelectContext(ctx, &ids, query); err != nil {
+		return nil, fmt.Errorf("get item ids needing extraction: %w", err)
 	}
-
-	items := make([]domain.Item, len(sqlItems))
-	for i, item := range sqlItems {
-		items[i] = *r.toDomainItem(&item)
-	}
-	return items, nil
+	return ids, nil
 }
 
 // UpdateItemExtraction updates item after content extraction
@@ -369,6 +355,7 @@ func (r *ItemRepository) GetItemWithExtractedContent(ctx context.Context, id int
 	// for classification, use extracted content if available
 	if sqlItem.ExtractedContent != "" {
 		item.Content = sqlItem.ExtractedContent
+		item.ContentExtracted = true
 	}
 	return item, nil
 }

@@ -47,7 +47,6 @@ type Scheduler struct {
 const (
 	defaultChannelBufferSize = 100
 	defaultUpdateFeedBuffer  = 10
-	startupBatchSize         = 100 // number of items to process per batch on startup
 )
 
 // FeedManager handles feed operations for scheduler
@@ -67,8 +66,8 @@ type ItemManager interface {
 	UpdateItemProcessed(ctx context.Context, itemID int64, extraction *domain.ExtractedContent, classification *domain.Classification) error
 	UpdateItemExtraction(ctx context.Context, itemID int64, extraction *domain.ExtractedContent) error
 	DeleteOldItems(ctx context.Context, age time.Duration, minScore float64) (int64, error)
-	GetUnclassifiedItems(ctx context.Context, limit int) ([]domain.Item, error)
-	GetItemsNeedingExtraction(ctx context.Context, limit int) ([]domain.Item, error)
+	GetUnclassifiedItemIDs(ctx context.Context) ([]int64, error)
+	GetItemIDsNeedingExtraction(ctx context.Context) ([]int64, error)
 	GetItemWithExtractedContent(ctx context.Context, id int64) (*domain.Item, error)
 }
 
@@ -182,6 +181,9 @@ func (s *Scheduler) Start(ctx context.Context) {
 	// channel for items to process
 	processCh := make(chan domain.Item, defaultChannelBufferSize)
 
+	// read before the feed update worker starts, otherwise the items it adds would be queued twice
+	pending := s.findPendingItems(ctx)
+
 	// start processing worker
 	s.wg.Add(1)
 	go func() {
@@ -195,7 +197,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 
 	// process existing unclassified items on startup
 	s.wg.Add(1)
-	go s.processExistingItems(ctx, processCh)
+	go s.processExistingItems(ctx, processCh, pending)
 
 	// start preference update worker
 	s.wg.Add(1)
@@ -232,7 +234,6 @@ func (s *Scheduler) Stop() {
 // feedUpdateWorker periodically updates all enabled feeds
 func (s *Scheduler) feedUpdateWorker(ctx context.Context, processCh chan<- domain.Item) {
 	defer s.wg.Done()
-	defer close(processCh)
 
 	ticker := time.NewTicker(s.updateInterval)
 	defer ticker.Stop()
@@ -314,101 +315,61 @@ func (s *Scheduler) performCleanup(ctx context.Context) {
 	}
 }
 
-// processExistingItems processes items that were created but not yet classified
-func (s *Scheduler) processExistingItems(ctx context.Context, processCh chan<- domain.Item) {
+type pendingItems struct {
+	needExtraction []int64
+	unclassified   []int64
+}
+
+// findPendingItems returns lists with no common ids, because saving the extracted text also sets extracted_at
+func (s *Scheduler) findPendingItems(ctx context.Context) pendingItems {
+	var res pendingItems
+	var err error
+
+	if res.unclassified, err = s.itemManager.GetUnclassifiedItemIDs(ctx); err != nil {
+		lgr.Printf("[ERROR] failed to get unclassified items: %v", err)
+	}
+
+	if !s.extractionEnabled {
+		lgr.Printf("[DEBUG] extraction disabled, skipping startup extraction of pending items")
+		return res
+	}
+
+	if res.needExtraction, err = s.itemManager.GetItemIDsNeedingExtraction(ctx); err != nil {
+		lgr.Printf("[ERROR] failed to get items needing extraction: %v", err)
+	}
+	return res
+}
+
+func (s *Scheduler) processExistingItems(ctx context.Context, processCh chan<- domain.Item, pending pendingItems) {
 	defer s.wg.Done()
 
-	// helper function to send items to channel
-	sendItems := func(items []domain.Item) bool {
-		for _, item := range items {
-			select {
-			case processCh <- item:
-			case <-ctx.Done():
-				return false
-			}
-		}
-		return true
+	if n := len(pending.needExtraction); n > 0 {
+		lgr.Printf("[INFO] processing %d items needing extraction on startup", n)
 	}
+	s.queueItems(ctx, processCh, pending.needExtraction, s.itemManager.GetItem)
 
-	// process all items needing extraction in batches
-	totalExtraction := 0
-	for {
-		// with extraction disabled nothing ever marks these items as extracted,
-		// so the query would keep returning the same items forever
-		if !s.extractionEnabled {
-			lgr.Printf("[DEBUG] extraction disabled, skipping startup extraction of pending items")
-			break
+	if n := len(pending.unclassified); n > 0 {
+		lgr.Printf("[INFO] processing %d unclassified items on startup", n)
+	}
+	s.queueItems(ctx, processCh, pending.unclassified, s.itemManager.GetItemWithExtractedContent)
+}
+
+func (s *Scheduler) queueItems(ctx context.Context, processCh chan<- domain.Item, ids []int64,
+	load func(ctx context.Context, id int64) (*domain.Item, error)) {
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
 		}
-
-		items, err := s.itemManager.GetItemsNeedingExtraction(ctx, startupBatchSize)
+		item, err := load(ctx, id)
 		if err != nil {
-			lgr.Printf("[ERROR] failed to get items needing extraction: %v", err)
-			break
+			lgr.Printf("[WARN] failed to load item %d: %v", id, err)
+			continue
 		}
-		if len(items) == 0 {
-			break
+		select {
+		case processCh <- *item:
+		case <-ctx.Done():
+			return
 		}
-
-		totalExtraction += len(items)
-		if totalExtraction == len(items) { // first batch
-			lgr.Printf("[INFO] processing %d items needing extraction on startup", len(items))
-		}
-
-		if !sendItems(items) {
-			return // context canceled
-		}
-
-		// if we got fewer items than the batch size, we're done
-		if len(items) < startupBatchSize {
-			break
-		}
-	}
-
-	if totalExtraction > startupBatchSize {
-		lgr.Printf("[INFO] processed total of %d items needing extraction", totalExtraction)
-	}
-
-	// process all unclassified items that have been extracted in batches
-	totalUnclassified := 0
-	for {
-		items, err := s.itemManager.GetUnclassifiedItems(ctx, startupBatchSize)
-		if err != nil {
-			lgr.Printf("[ERROR] failed to get unclassified items: %v", err)
-			break
-		}
-		if len(items) == 0 {
-			break
-		}
-
-		// for unclassified items, we need to get the version with extracted content
-		// this properly separates concerns - repository doesn't decide what content to use
-		var itemsWithContent []domain.Item
-		for _, item := range items {
-			itemWithContent, err := s.itemManager.GetItemWithExtractedContent(ctx, item.ID)
-			if err != nil {
-				lgr.Printf("[WARN] failed to get item %d with extracted content: %v", item.ID, err)
-				continue
-			}
-			itemsWithContent = append(itemsWithContent, *itemWithContent)
-		}
-
-		totalUnclassified += len(itemsWithContent)
-		if totalUnclassified == len(itemsWithContent) { // first batch
-			lgr.Printf("[INFO] processing %d unclassified items on startup", len(itemsWithContent))
-		}
-
-		if !sendItems(itemsWithContent) {
-			return // context canceled
-		}
-
-		// if we got fewer items than the batch size, we're done
-		if len(items) < startupBatchSize {
-			break
-		}
-	}
-
-	if totalUnclassified > startupBatchSize {
-		lgr.Printf("[INFO] processed total of %d unclassified items", totalUnclassified)
 	}
 }
 

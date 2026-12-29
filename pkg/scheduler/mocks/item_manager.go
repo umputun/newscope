@@ -26,14 +26,14 @@ import (
 //			GetItemFunc: func(ctx context.Context, id int64) (*domain.Item, error) {
 //				panic("mock out the GetItem method")
 //			},
+//			GetItemIDsNeedingExtractionFunc: func(ctx context.Context) ([]int64, error) {
+//				panic("mock out the GetItemIDsNeedingExtraction method")
+//			},
 //			GetItemWithExtractedContentFunc: func(ctx context.Context, id int64) (*domain.Item, error) {
 //				panic("mock out the GetItemWithExtractedContent method")
 //			},
-//			GetItemsNeedingExtractionFunc: func(ctx context.Context, limit int) ([]domain.Item, error) {
-//				panic("mock out the GetItemsNeedingExtraction method")
-//			},
-//			GetUnclassifiedItemsFunc: func(ctx context.Context, limit int) ([]domain.Item, error) {
-//				panic("mock out the GetUnclassifiedItems method")
+//			GetUnclassifiedItemIDsFunc: func(ctx context.Context) ([]int64, error) {
+//				panic("mock out the GetUnclassifiedItemIDs method")
 //			},
 //			ItemExistsFunc: func(ctx context.Context, feedID int64, guid string) (bool, error) {
 //				panic("mock out the ItemExists method")
@@ -63,14 +63,14 @@ type ItemManagerMock struct {
 	// GetItemFunc mocks the GetItem method.
 	GetItemFunc func(ctx context.Context, id int64) (*domain.Item, error)
 
+	// GetItemIDsNeedingExtractionFunc mocks the GetItemIDsNeedingExtraction method.
+	GetItemIDsNeedingExtractionFunc func(ctx context.Context) ([]int64, error)
+
 	// GetItemWithExtractedContentFunc mocks the GetItemWithExtractedContent method.
 	GetItemWithExtractedContentFunc func(ctx context.Context, id int64) (*domain.Item, error)
 
-	// GetItemsNeedingExtractionFunc mocks the GetItemsNeedingExtraction method.
-	GetItemsNeedingExtractionFunc func(ctx context.Context, limit int) ([]domain.Item, error)
-
-	// GetUnclassifiedItemsFunc mocks the GetUnclassifiedItems method.
-	GetUnclassifiedItemsFunc func(ctx context.Context, limit int) ([]domain.Item, error)
+	// GetUnclassifiedItemIDsFunc mocks the GetUnclassifiedItemIDs method.
+	GetUnclassifiedItemIDsFunc func(ctx context.Context) ([]int64, error)
 
 	// ItemExistsFunc mocks the ItemExists method.
 	ItemExistsFunc func(ctx context.Context, feedID int64, guid string) (bool, error)
@@ -109,6 +109,11 @@ type ItemManagerMock struct {
 			// ID is the id argument value.
 			ID int64
 		}
+		// GetItemIDsNeedingExtraction holds details about calls to the GetItemIDsNeedingExtraction method.
+		GetItemIDsNeedingExtraction []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+		}
 		// GetItemWithExtractedContent holds details about calls to the GetItemWithExtractedContent method.
 		GetItemWithExtractedContent []struct {
 			// Ctx is the ctx argument value.
@@ -116,19 +121,10 @@ type ItemManagerMock struct {
 			// ID is the id argument value.
 			ID int64
 		}
-		// GetItemsNeedingExtraction holds details about calls to the GetItemsNeedingExtraction method.
-		GetItemsNeedingExtraction []struct {
+		// GetUnclassifiedItemIDs holds details about calls to the GetUnclassifiedItemIDs method.
+		GetUnclassifiedItemIDs []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// Limit is the limit argument value.
-			Limit int
-		}
-		// GetUnclassifiedItems holds details about calls to the GetUnclassifiedItems method.
-		GetUnclassifiedItems []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Limit is the limit argument value.
-			Limit int
 		}
 		// ItemExists holds details about calls to the ItemExists method.
 		ItemExists []struct {
@@ -172,9 +168,9 @@ type ItemManagerMock struct {
 	lockCreateItem                  sync.RWMutex
 	lockDeleteOldItems              sync.RWMutex
 	lockGetItem                     sync.RWMutex
+	lockGetItemIDsNeedingExtraction sync.RWMutex
 	lockGetItemWithExtractedContent sync.RWMutex
-	lockGetItemsNeedingExtraction   sync.RWMutex
-	lockGetUnclassifiedItems        sync.RWMutex
+	lockGetUnclassifiedItemIDs      sync.RWMutex
 	lockItemExists                  sync.RWMutex
 	lockItemExistsByTitleOrURL      sync.RWMutex
 	lockUpdateItemExtraction        sync.RWMutex
@@ -293,6 +289,38 @@ func (mock *ItemManagerMock) GetItemCalls() []struct {
 	return calls
 }
 
+// GetItemIDsNeedingExtraction calls GetItemIDsNeedingExtractionFunc.
+func (mock *ItemManagerMock) GetItemIDsNeedingExtraction(ctx context.Context) ([]int64, error) {
+	if mock.GetItemIDsNeedingExtractionFunc == nil {
+		panic("ItemManagerMock.GetItemIDsNeedingExtractionFunc: method is nil but ItemManager.GetItemIDsNeedingExtraction was just called")
+	}
+	callInfo := struct {
+		Ctx context.Context
+	}{
+		Ctx: ctx,
+	}
+	mock.lockGetItemIDsNeedingExtraction.Lock()
+	mock.calls.GetItemIDsNeedingExtraction = append(mock.calls.GetItemIDsNeedingExtraction, callInfo)
+	mock.lockGetItemIDsNeedingExtraction.Unlock()
+	return mock.GetItemIDsNeedingExtractionFunc(ctx)
+}
+
+// GetItemIDsNeedingExtractionCalls gets all the calls that were made to GetItemIDsNeedingExtraction.
+// Check the length with:
+//
+//	len(mockedItemManager.GetItemIDsNeedingExtractionCalls())
+func (mock *ItemManagerMock) GetItemIDsNeedingExtractionCalls() []struct {
+	Ctx context.Context
+} {
+	var calls []struct {
+		Ctx context.Context
+	}
+	mock.lockGetItemIDsNeedingExtraction.RLock()
+	calls = mock.calls.GetItemIDsNeedingExtraction
+	mock.lockGetItemIDsNeedingExtraction.RUnlock()
+	return calls
+}
+
 // GetItemWithExtractedContent calls GetItemWithExtractedContentFunc.
 func (mock *ItemManagerMock) GetItemWithExtractedContent(ctx context.Context, id int64) (*domain.Item, error) {
 	if mock.GetItemWithExtractedContentFunc == nil {
@@ -329,75 +357,35 @@ func (mock *ItemManagerMock) GetItemWithExtractedContentCalls() []struct {
 	return calls
 }
 
-// GetItemsNeedingExtraction calls GetItemsNeedingExtractionFunc.
-func (mock *ItemManagerMock) GetItemsNeedingExtraction(ctx context.Context, limit int) ([]domain.Item, error) {
-	if mock.GetItemsNeedingExtractionFunc == nil {
-		panic("ItemManagerMock.GetItemsNeedingExtractionFunc: method is nil but ItemManager.GetItemsNeedingExtraction was just called")
+// GetUnclassifiedItemIDs calls GetUnclassifiedItemIDsFunc.
+func (mock *ItemManagerMock) GetUnclassifiedItemIDs(ctx context.Context) ([]int64, error) {
+	if mock.GetUnclassifiedItemIDsFunc == nil {
+		panic("ItemManagerMock.GetUnclassifiedItemIDsFunc: method is nil but ItemManager.GetUnclassifiedItemIDs was just called")
 	}
 	callInfo := struct {
-		Ctx   context.Context
-		Limit int
+		Ctx context.Context
 	}{
-		Ctx:   ctx,
-		Limit: limit,
+		Ctx: ctx,
 	}
-	mock.lockGetItemsNeedingExtraction.Lock()
-	mock.calls.GetItemsNeedingExtraction = append(mock.calls.GetItemsNeedingExtraction, callInfo)
-	mock.lockGetItemsNeedingExtraction.Unlock()
-	return mock.GetItemsNeedingExtractionFunc(ctx, limit)
+	mock.lockGetUnclassifiedItemIDs.Lock()
+	mock.calls.GetUnclassifiedItemIDs = append(mock.calls.GetUnclassifiedItemIDs, callInfo)
+	mock.lockGetUnclassifiedItemIDs.Unlock()
+	return mock.GetUnclassifiedItemIDsFunc(ctx)
 }
 
-// GetItemsNeedingExtractionCalls gets all the calls that were made to GetItemsNeedingExtraction.
+// GetUnclassifiedItemIDsCalls gets all the calls that were made to GetUnclassifiedItemIDs.
 // Check the length with:
 //
-//	len(mockedItemManager.GetItemsNeedingExtractionCalls())
-func (mock *ItemManagerMock) GetItemsNeedingExtractionCalls() []struct {
-	Ctx   context.Context
-	Limit int
+//	len(mockedItemManager.GetUnclassifiedItemIDsCalls())
+func (mock *ItemManagerMock) GetUnclassifiedItemIDsCalls() []struct {
+	Ctx context.Context
 } {
 	var calls []struct {
-		Ctx   context.Context
-		Limit int
+		Ctx context.Context
 	}
-	mock.lockGetItemsNeedingExtraction.RLock()
-	calls = mock.calls.GetItemsNeedingExtraction
-	mock.lockGetItemsNeedingExtraction.RUnlock()
-	return calls
-}
-
-// GetUnclassifiedItems calls GetUnclassifiedItemsFunc.
-func (mock *ItemManagerMock) GetUnclassifiedItems(ctx context.Context, limit int) ([]domain.Item, error) {
-	if mock.GetUnclassifiedItemsFunc == nil {
-		panic("ItemManagerMock.GetUnclassifiedItemsFunc: method is nil but ItemManager.GetUnclassifiedItems was just called")
-	}
-	callInfo := struct {
-		Ctx   context.Context
-		Limit int
-	}{
-		Ctx:   ctx,
-		Limit: limit,
-	}
-	mock.lockGetUnclassifiedItems.Lock()
-	mock.calls.GetUnclassifiedItems = append(mock.calls.GetUnclassifiedItems, callInfo)
-	mock.lockGetUnclassifiedItems.Unlock()
-	return mock.GetUnclassifiedItemsFunc(ctx, limit)
-}
-
-// GetUnclassifiedItemsCalls gets all the calls that were made to GetUnclassifiedItems.
-// Check the length with:
-//
-//	len(mockedItemManager.GetUnclassifiedItemsCalls())
-func (mock *ItemManagerMock) GetUnclassifiedItemsCalls() []struct {
-	Ctx   context.Context
-	Limit int
-} {
-	var calls []struct {
-		Ctx   context.Context
-		Limit int
-	}
-	mock.lockGetUnclassifiedItems.RLock()
-	calls = mock.calls.GetUnclassifiedItems
-	mock.lockGetUnclassifiedItems.RUnlock()
+	mock.lockGetUnclassifiedItemIDs.RLock()
+	calls = mock.calls.GetUnclassifiedItemIDs
+	mock.lockGetUnclassifiedItemIDs.RUnlock()
 	return calls
 }
 

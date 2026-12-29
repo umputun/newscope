@@ -136,7 +136,7 @@ func TestItemRepository_GetItems(t *testing.T) {
 	})
 }
 
-func TestItemRepository_GetUnclassifiedItems(t *testing.T) {
+func TestItemRepository_GetUnclassifiedItemIDs(t *testing.T) {
 	repos, cleanup := setupTestDB(t)
 	defer cleanup()
 
@@ -168,7 +168,6 @@ func TestItemRepository_GetUnclassifiedItems(t *testing.T) {
 	err = repos.Item.CreateItem(context.Background(), unclassifiedItem)
 	require.NoError(t, err)
 
-	// add extraction to both items (GetUnclassifiedItems requires extracted_content != '')
 	extraction := &domain.ExtractedContent{
 		PlainText: "Extracted content for testing",
 		RichHTML:  "<p>Extracted content for testing</p>",
@@ -189,37 +188,26 @@ func TestItemRepository_GetUnclassifiedItems(t *testing.T) {
 	err = repos.Item.UpdateItemClassification(context.Background(), classifiedItem.ID, classification)
 	require.NoError(t, err)
 
-	t.Run("get unclassified items", func(t *testing.T) {
-		items, err := repos.Item.GetUnclassifiedItems(context.Background(), 10)
-		require.NoError(t, err)
+	ids, err := repos.Item.GetUnclassifiedItemIDs(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int64{unclassifiedItem.ID}, ids)
 
-		// should return only the unclassified item
-		assert.Len(t, items, 1)
-		assert.Equal(t, "unclassified-item", items[0].GUID)
-	})
+	newerItem := &domain.Item{
+		FeedID:    testFeed.ID,
+		GUID:      "newer-unclassified",
+		Title:     "Newer Unclassified",
+		Link:      "https://example.com/newer",
+		Published: time.Now().Add(time.Hour),
+	}
+	require.NoError(t, repos.Item.CreateItem(context.Background(), newerItem))
+	require.NoError(t, repos.Item.UpdateItemExtraction(context.Background(), newerItem.ID, extraction))
 
-	t.Run("get unclassified items with limit", func(t *testing.T) {
-		// add another unclassified item
-		anotherItem := &domain.Item{
-			FeedID:      testFeed.ID,
-			GUID:        "another-unclassified",
-			Title:       "Another Unclassified",
-			Link:        "https://example.com/another",
-			Description: "Another description",
-			Published:   time.Now(),
-		}
-		err = repos.Item.CreateItem(context.Background(), anotherItem)
-		require.NoError(t, err)
-
-		items, err := repos.Item.GetUnclassifiedItems(context.Background(), 1)
-		require.NoError(t, err)
-
-		// should return only 1 item due to limit
-		assert.Len(t, items, 1)
-	})
+	ids, err = repos.Item.GetUnclassifiedItemIDs(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int64{newerItem.ID, unclassifiedItem.ID}, ids)
 }
 
-func TestItemRepository_GetItemsNeedingExtraction(t *testing.T) {
+func TestItemRepository_GetItemIDsNeedingExtraction(t *testing.T) {
 	repos, cleanup := setupTestDB(t)
 	defer cleanup()
 
@@ -260,34 +248,50 @@ func TestItemRepository_GetItemsNeedingExtraction(t *testing.T) {
 	err = repos.Item.UpdateItemExtraction(context.Background(), extractedItem.ID, extraction)
 	require.NoError(t, err)
 
-	t.Run("get items needing extraction", func(t *testing.T) {
-		items, err := repos.Item.GetItemsNeedingExtraction(context.Background(), 10)
-		require.NoError(t, err)
+	ids, err := repos.Item.GetItemIDsNeedingExtraction(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int64{needsExtractionItem.ID}, ids)
 
-		// should return only the item that needs extraction
-		assert.Len(t, items, 1)
-		assert.Equal(t, "needs-extraction", items[0].GUID)
-	})
+	newerItem := &domain.Item{
+		FeedID:    testFeed.ID,
+		GUID:      "newer-needs-extraction",
+		Title:     "Newer Needs Extraction",
+		Link:      "https://example.com/newer-needs",
+		Published: time.Now().Add(time.Hour),
+	}
+	require.NoError(t, repos.Item.CreateItem(context.Background(), newerItem))
 
-	t.Run("get items needing extraction with limit", func(t *testing.T) {
-		// add another item needing extraction
-		anotherItem := &domain.Item{
-			FeedID:      testFeed.ID,
-			GUID:        "another-needs-extraction",
-			Title:       "Another Needs Extraction",
-			Link:        "https://example.com/another-needs",
-			Description: "Another needs extraction",
-			Published:   time.Now(),
-		}
-		err = repos.Item.CreateItem(context.Background(), anotherItem)
-		require.NoError(t, err)
+	ids, err = repos.Item.GetItemIDsNeedingExtraction(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []int64{newerItem.ID, needsExtractionItem.ID}, ids)
+}
 
-		items, err := repos.Item.GetItemsNeedingExtraction(context.Background(), 1)
-		require.NoError(t, err)
+func TestItemRepository_GetItemWithExtractedContent(t *testing.T) {
+	repos, cleanup := setupTestDB(t)
+	defer cleanup()
+	testFeed := createTestFeed(t, repos, "Test Feed")
 
-		// should return only 1 item due to limit
-		assert.Len(t, items, 1)
-	})
+	item := &domain.Item{FeedID: testFeed.ID, GUID: "guid", Title: "title", Link: "https://example.com/1",
+		Content: "feed content", Published: time.Now()}
+	require.NoError(t, repos.Item.CreateItem(context.Background(), item))
+
+	res, err := repos.Item.GetItemWithExtractedContent(context.Background(), item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "feed content", res.Content)
+	assert.False(t, res.ContentExtracted)
+
+	require.NoError(t, repos.Item.UpdateItemExtraction(context.Background(), item.ID,
+		&domain.ExtractedContent{PlainText: "article text"}))
+
+	res, err = repos.Item.GetItemWithExtractedContent(context.Background(), item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "article text", res.Content)
+	assert.True(t, res.ContentExtracted)
+
+	res, err = repos.Item.GetItem(context.Background(), item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "feed content", res.Content)
+	assert.False(t, res.ContentExtracted)
 }
 
 func TestItemRepository_UpdateItemExtraction(t *testing.T) {
