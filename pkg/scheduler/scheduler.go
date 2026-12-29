@@ -315,46 +315,41 @@ func (s *Scheduler) performCleanup(ctx context.Context) {
 	}
 }
 
-type pendingItems struct {
-	needExtraction []int64
-	unclassified   []int64
-}
-
-// findPendingItems returns lists with no common ids, because saving the extracted text also sets extracted_at
-func (s *Scheduler) findPendingItems(ctx context.Context) pendingItems {
-	var res pendingItems
+// both queries can return the same id, so extraction takes priority
+func (s *Scheduler) findPendingItems(ctx context.Context) []int64 {
+	var res []int64
 	var err error
+	if s.extractionEnabled {
+		if res, err = s.itemManager.GetItemIDsNeedingExtraction(ctx); err != nil {
+			lgr.Printf("[ERROR] failed to get items needing extraction: %v", err)
+		}
+	} else {
+		lgr.Printf("[DEBUG] extraction disabled, skipping startup extraction of pending items")
+	}
 
-	if res.unclassified, err = s.itemManager.GetUnclassifiedItemIDs(ctx); err != nil {
+	unclassified, err := s.itemManager.GetUnclassifiedItemIDs(ctx)
+	if err != nil {
 		lgr.Printf("[ERROR] failed to get unclassified items: %v", err)
 	}
 
-	if !s.extractionEnabled {
-		lgr.Printf("[DEBUG] extraction disabled, skipping startup extraction of pending items")
-		return res
+	seen := make(map[int64]bool, len(res))
+	for _, id := range res {
+		seen[id] = true
 	}
-
-	if res.needExtraction, err = s.itemManager.GetItemIDsNeedingExtraction(ctx); err != nil {
-		lgr.Printf("[ERROR] failed to get items needing extraction: %v", err)
+	for _, id := range unclassified {
+		if !seen[id] {
+			res = append(res, id)
+		}
 	}
 	return res
 }
 
-func (s *Scheduler) processExistingItems(ctx context.Context, processCh chan<- domain.Item, pending pendingItems) {
+func (s *Scheduler) processExistingItems(ctx context.Context, processCh chan<- domain.Item, ids []int64) {
 	defer s.wg.Done()
 
-	if n := len(pending.needExtraction); n > 0 {
-		lgr.Printf("[INFO] processing %d items needing extraction on startup", n)
+	if len(ids) > 0 {
+		lgr.Printf("[INFO] processing %d pending items on startup", len(ids))
 	}
-	s.queueItems(ctx, processCh, pending.needExtraction)
-
-	if n := len(pending.unclassified); n > 0 {
-		lgr.Printf("[INFO] processing %d unclassified items on startup", n)
-	}
-	s.queueItems(ctx, processCh, pending.unclassified)
-}
-
-func (s *Scheduler) queueItems(ctx context.Context, processCh chan<- domain.Item, ids []int64) {
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return
@@ -365,7 +360,7 @@ func (s *Scheduler) queueItems(ctx context.Context, processCh chan<- domain.Item
 			continue
 		}
 		// a manual extraction can process the item after the ids were read
-		if item.ContentExtracted && item.Classified {
+		if item.ExtractionTried && item.Classified {
 			continue
 		}
 		select {

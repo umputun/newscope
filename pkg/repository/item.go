@@ -167,13 +167,11 @@ func (r *ItemRepository) GetItems(ctx context.Context, limit int, minScore float
 	return items, nil
 }
 
-// GetUnclassifiedItemIDs returns ids of all items with extracted content that still need classification, newest first
+// GetUnclassifiedItemIDs returns ids of all items that still need classification, newest first
 func (r *ItemRepository) GetUnclassifiedItemIDs(ctx context.Context) ([]int64, error) {
 	query := `
 		SELECT id FROM items
 		WHERE classified_at IS NULL
-		AND extracted_content != ''
-		AND extraction_error = ''
 		ORDER BY published DESC
 	`
 	var ids []int64
@@ -319,13 +317,14 @@ func (r *ItemRepository) ItemExistsByTitleOrURL(ctx context.Context, title, url 
 	return exists, nil
 }
 
-// DeleteOldItems removes articles older than specified age with score below threshold
+// DeleteOldItems removes old scored articles below the threshold without user feedback
 func (r *ItemRepository) DeleteOldItems(ctx context.Context, age time.Duration, minScore float64) (int64, error) {
 	cutoffTime := time.Now().Add(-age)
 
 	query := `
 		DELETE FROM items 
 		WHERE published < ? 
+		AND classified_at IS NOT NULL
 		AND relevance_score < ?
 		AND (user_feedback IS NULL OR user_feedback = '')
 	`
@@ -355,7 +354,6 @@ func (r *ItemRepository) GetItemWithExtractedContent(ctx context.Context, id int
 	// for classification, use extracted content if available
 	if sqlItem.ExtractedContent != "" {
 		item.Content = sqlItem.ExtractedContent
-		item.ContentExtracted = true
 	}
 	return item, nil
 }
@@ -374,6 +372,8 @@ func (r *ItemRepository) toDomainItem(sqlItem *itemSQL) *domain.Item {
 		Published:   sqlItem.Published,
 		CreatedAt:   sqlItem.CreatedAt,
 		UpdatedAt:   sqlItem.UpdatedAt,
-		Classified:  sqlItem.ClassifiedAt != nil,
+
+		ExtractionTried: sqlItem.ExtractedAt != nil,
+		Classified:      sqlItem.ClassifiedAt != nil,
 	}
 }

@@ -358,6 +358,7 @@ llm:
 - Old articles with low scores are automatically cleaned up:
   - Articles older than `cleanup_age` (default: 1 week) with scores below `cleanup_min_score` (default: 5.0) are removed
   - Articles with user feedback (likes/dislikes) are preserved regardless of score
+  - Articles without a score are preserved and queued for classification on the next start
   - Cleanup runs periodically based on `cleanup_interval` (default: daily)
 
 ## API Endpoints
