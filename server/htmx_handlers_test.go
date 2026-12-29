@@ -185,6 +185,71 @@ func TestServer_articlesHandler(t *testing.T) {
 	assert.Contains(t, w5.Body.String(), "Liked Article")
 }
 
+func TestServer_htmxUpdateKeepsControlsState(t *testing.T) {
+	database := &mocks.DatabaseMock{
+		GetClassifiedItemsWithFiltersFunc: func(context.Context, domain.ArticlesRequest) ([]domain.ClassifiedItem, error) {
+			return nil, nil
+		},
+		GetClassifiedItemsCountFunc: func(context.Context, domain.ArticlesRequest) (int, error) { return 0, nil },
+		SearchItemsFunc: func(context.Context, string, domain.ArticlesRequest) ([]domain.ClassifiedItem, error) {
+			return nil, nil
+		},
+		GetSearchItemsCountFunc: func(context.Context, string, domain.ArticlesRequest) (int, error) { return 0, nil },
+		GetTopicsFilteredFunc:   func(context.Context, float64) ([]string, error) { return []string{"tech"}, nil },
+		GetActiveFeedNamesFunc:  func(context.Context, float64) ([]string, error) { return []string{"Test Feed"}, nil },
+	}
+	fullConfig := &config.Config{}
+	fullConfig.Server.PageSize = 50
+	cfg := &mocks.ConfigProviderMock{
+		GetServerConfigFunc: func() (string, time.Duration) { return ":8080", 30 * time.Second },
+		GetFullConfigFunc:   func() *config.Config { return fullConfig },
+	}
+	srv := New(cfg, database, &mocks.SchedulerMock{}, "1.0.0", false)
+
+	const likedInput = `<input type="hidden" name="liked" value="on">`
+	tests := []struct {
+		name      string
+		url       string
+		htmx      bool
+		endpoint  string
+		search    bool
+		likedOnly bool
+	}{
+		{name: "articles update", url: "/articles?score=5", htmx: true, endpoint: "/articles"},
+		{name: "articles update, liked", url: "/articles?liked=on", htmx: true, endpoint: "/articles", likedOnly: true},
+		{name: "search update", url: "/search?q=golang", htmx: true, endpoint: "/search", search: true},
+		{name: "search update, liked", url: "/search?q=golang&liked=on", htmx: true, endpoint: "/search", search: true, likedOnly: true},
+		{name: "full articles page, liked", url: "/articles?liked=on", endpoint: "/articles", likedOnly: true},
+		{name: "full search page", url: "/search?q=golang", endpoint: "/search", search: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tt.url, http.NoBody)
+			if tt.htmx {
+				req.Header.Set("HX-Request", "true")
+			}
+			w := httptest.NewRecorder()
+			srv.router.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+
+			for _, id := range []string{"topic-filter", "feed-filter", "liked-toggle"} {
+				_, tag, found := strings.Cut(w.Body.String(), `id="`+id+`"`)
+				require.True(t, found, "%s is not rendered", id)
+				tag, _, _ = strings.Cut(tag, ">")
+
+				assert.Contains(t, tag, `hx-get="`+tt.endpoint+`"`, id)
+				assert.Contains(t, tag, "#sort-filter", id)
+				assert.Equal(t, tt.search, strings.Contains(tag, "#search-query"), id)
+				if id != "liked-toggle" {
+					assert.Contains(t, tag, "#liked-toggle", id)
+				}
+			}
+			assert.Equal(t, tt.likedOnly, strings.Contains(w.Body.String(), likedInput))
+		})
+	}
+}
+
 func TestServer_feedsHandler(t *testing.T) {
 	cfg := &mocks.ConfigProviderMock{
 		GetServerConfigFunc: func() (string, time.Duration) {
