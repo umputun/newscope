@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,32 @@ func TestServer_New(t *testing.T) {
 	assert.NotNil(t, srv)
 	assert.Equal(t, "1.0.0", srv.version)
 	assert.False(t, srv.debug)
+}
+
+func TestServer_LocalScripts(t *testing.T) {
+	cfg := &mocks.ConfigProviderMock{
+		GetServerConfigFunc: func() (string, time.Duration) { return ":8080", 30 * time.Second },
+		GetFullConfigFunc:   func() *config.Config { return &config.Config{} },
+	}
+	database := &mocks.DatabaseMock{
+		GetTopTopicsByScoreFunc: func(context.Context, float64, int) ([]domain.TopicWithScore, error) { return nil, nil },
+		GetTopicsFunc:           func(context.Context) ([]string, error) { return nil, nil },
+	}
+	srv := testServer(t, cfg, database, &mocks.SchedulerMock{})
+	get := func(link string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		srv.router.ServeHTTP(w, httptest.NewRequest("GET", link, http.NoBody))
+		require.Equal(t, http.StatusOK, w.Code, link)
+		return w
+	}
+
+	scripts := regexp.MustCompile(`<script src="([^"]+)"`).FindAllStringSubmatch(get("/rss-help").Body.String(), -1)
+	require.Len(t, scripts, 1)
+	assert.Equal(t, "/static/js/htmx.min.js", scripts[0][1])
+
+	resp := get(scripts[0][1])
+	assert.Contains(t, resp.Header().Get("Content-Type"), "javascript")
+	assert.Contains(t, resp.Body.String(), `version:"2.0.0"`)
 }
 
 func TestServer_Run(t *testing.T) {
