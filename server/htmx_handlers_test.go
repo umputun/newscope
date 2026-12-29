@@ -1369,6 +1369,7 @@ func TestServer_RssHelpHandler(t *testing.T) {
 		// check that all topics are available in dropdowns
 		assert.Contains(t, body, "politics")
 		assert.Contains(t, body, "health")
+		assert.Contains(t, body, `<div class="builder-controls" hx-sync="this:replace">`)
 	})
 
 	t.Run("handle GetTopTopicsByScore error gracefully", func(t *testing.T) {
