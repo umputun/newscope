@@ -12,7 +12,7 @@
     {{end}}
     
     <!-- Score filter -->
-    <div class="filters">
+    <div class="filters" hx-replace-url="true">
         <label for="score-filter">Min Score:</label>
         <input type="range" id="score-filter" name="score" min="0" max="10" value="{{.MinScore}}" step="0.5"
                hx-get="{{if .IsSearch}}/search{{else}}/articles{{end}}"

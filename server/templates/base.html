@@ -9,7 +9,8 @@
     <link rel="icon" type="image/svg+xml" href="/static/img/favicon.svg">
     <link rel="icon" type="image/png" href="/static/img/favicon.svg">
     
-    <!-- HTMX v2 -->
+    <!-- HTMX v2, page cache is off because its snapshots lose the current sort and score values -->
+    <meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
     <script src="https://unpkg.com/htmx.org@2.0.0"></script>
     
     <!-- Simple CSS Reset and Base Styles -->

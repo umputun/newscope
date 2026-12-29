@@ -254,7 +254,7 @@ func TestServer_htmxUpdateKeepsControlsState(t *testing.T) {
 
 func TestServer_filterLinksKeepState(t *testing.T) {
 	article := domain.ClassifiedItem{Item: &domain.Item{ID: 1, Title: "title", Link: "https://example.com"},
-		FeedName: "Test Feed", Classification: &domain.Classification{Score: 6, Topics: []string{"tech"}}}
+		FeedName: `The "Best" & Co`, Classification: &domain.Classification{Score: 6, Topics: []string{"c++"}}}
 	database := &mocks.DatabaseMock{
 		GetClassifiedItemsWithFiltersFunc: func(context.Context, domain.ArticlesRequest) ([]domain.ClassifiedItem, error) {
 			return []domain.ClassifiedItem{article}, nil
@@ -300,14 +300,19 @@ func TestServer_filterLinksKeepState(t *testing.T) {
 		}
 	})
 
-	t.Run("card links send search and liked state", func(t *testing.T) {
-		includes := regexp.MustCompile(`class="[^"]*clickable-(?:feed|topic)"[^>]*hx-get="([^"]*)"[^>]*hx-include="([^"]*)"`).
+	t.Run("card links send their value, search and liked state", func(t *testing.T) {
+		links := regexp.MustCompile(`class="[^"]*clickable-(?:feed|topic)"[^>]*hx-get="([^"]*)"[^>]*hx-include="([^"]*)"`).
 			FindAllStringSubmatch(get(t, "/search?q=golang"), -1)
-		require.Len(t, includes, 3)
-		for _, include := range includes {
-			assert.Equal(t, "?page=1", include[1])
-			assert.Contains(t, include[2], "#search-query")
-			assert.Contains(t, include[2], "#liked-toggle")
+		require.Len(t, links, 3)
+		wants := []url.Values{{"page": {"1"}, "feed": {article.FeedName}}, {"page": {"1"}, "feed": {article.FeedName}},
+			{"page": {"1"}, "topic": {"c++"}}}
+		for i, link := range links {
+			u, err := url.Parse(html.UnescapeString(link[1]))
+			require.NoError(t, err)
+			assert.Empty(t, u.Path)
+			assert.Equal(t, wants[i], u.Query())
+			assert.Contains(t, link[2], "#search-query")
+			assert.Contains(t, link[2], "#liked-toggle")
 		}
 	})
 

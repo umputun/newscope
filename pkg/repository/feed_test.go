@@ -378,7 +378,7 @@ func TestFeedRepository_GetActiveFeedNames(t *testing.T) {
 		// should return feed1 and feed3 (feed2 has max score 3.0)
 		assert.Len(t, feedNames, 2)
 		assert.Contains(t, feedNames, "High Quality Feed")
-		assert.Contains(t, feedNames, "noname.comfeed3.xml") // URL with slashes removed for feed3
+		assert.Contains(t, feedNames, "noname.com") // hostname for feed3
 	})
 
 	t.Run("get active feeds with low score threshold", func(t *testing.T) {
@@ -389,7 +389,7 @@ func TestFeedRepository_GetActiveFeedNames(t *testing.T) {
 		assert.Len(t, feedNames, 3)
 		assert.Contains(t, feedNames, "High Quality Feed")
 		assert.Contains(t, feedNames, "Mixed Quality Feed")
-		assert.Contains(t, feedNames, "noname.comfeed3.xml")
+		assert.Contains(t, feedNames, "noname.com")
 	})
 
 	t.Run("get active feeds with very high threshold", func(t *testing.T) {

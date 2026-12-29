@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/umputun/newscope/pkg/domain"
@@ -136,12 +134,9 @@ func (r *RepositoryAdapter) GetClassifiedItemsWithFilters(ctx context.Context, r
 		return nil, err
 	}
 
-	// convert to domain.ClassifiedItem and handle feed name
 	result := make([]domain.ClassifiedItem, 0, len(items))
 	for _, item := range items {
-		classified := *item
-		classified.FeedName = getFeedDisplayName(item.FeedName, item.FeedURL)
-		result = append(result, classified)
+		result = append(result, *item)
 	}
 
 	return result, nil
@@ -172,14 +167,7 @@ func (r *RepositoryAdapter) UpdateItemFeedback(ctx context.Context, itemID int64
 
 // GetClassifiedItem returns a single item with classification data
 func (r *RepositoryAdapter) GetClassifiedItem(ctx context.Context, itemID int64) (*domain.ClassifiedItem, error) {
-	item, err := r.classificationRepo.GetClassifiedItem(ctx, itemID)
-	if err != nil {
-		return nil, err
-	}
-
-	// handle feed name
-	item.FeedName = getFeedDisplayName(item.FeedName, item.FeedURL)
-	return item, nil
+	return r.classificationRepo.GetClassifiedItem(ctx, itemID)
 }
 
 // GetTopics returns all unique topics from classified items
@@ -285,12 +273,9 @@ func (r *RepositoryAdapter) SearchItems(ctx context.Context, searchQuery string,
 		return nil, err
 	}
 
-	// convert to domain.ClassifiedItem and handle feed name
 	result := make([]domain.ClassifiedItem, 0, len(items))
 	for _, item := range items {
-		classified := *item
-		classified.FeedName = getFeedDisplayName(item.FeedName, item.FeedURL)
-		result = append(result, classified)
+		result = append(result, *item)
 	}
 
 	return result, nil
@@ -308,22 +293,4 @@ func (r *RepositoryAdapter) GetSearchItemsCount(ctx context.Context, searchQuery
 	}
 
 	return r.classificationRepo.GetSearchItemsCount(ctx, searchQuery, filter)
-}
-
-// getFeedDisplayName returns the feed title if available, otherwise extracts hostname from URL
-func getFeedDisplayName(title, feedURL string) string {
-	if title != "" {
-		return title
-	}
-
-	// try to extract hostname from URL
-	if u, err := url.Parse(feedURL); err == nil && u.Hostname() != "" {
-		host := u.Hostname()
-		// remove www. prefix if present
-		host = strings.TrimPrefix(host, "www.")
-		return host
-	}
-
-	// fallback to the full URL
-	return feedURL
 }

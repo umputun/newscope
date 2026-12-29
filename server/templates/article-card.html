@@ -5,8 +5,8 @@
         <div class="article-meta">
             <a href="#" class="feed-name clickable-feed"
                data-feed="{{.FeedName}}"
-               hx-get="?page=1"
-               hx-vals='{"feed":"{{.FeedName}}"}'
+               hx-get="?page=1&feed={{urlquery .FeedName}}"
+               hx-replace-url="true"
                hx-trigger="click"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
@@ -24,8 +24,8 @@
             <div class="condensed-meta">
                 <a href="#" class="feed-name clickable-feed"
                    data-feed="{{.FeedName}}"
-                   hx-get="?page=1"
-                   hx-vals='{"feed":"{{.FeedName}}"}'
+                   hx-get="?page=1&feed={{urlquery .FeedName}}"
+                   hx-replace-url="true"
                    hx-trigger="click"
                    hx-target="#articles-with-pagination"
                    hx-swap="innerHTML show:body:top"
@@ -79,8 +79,8 @@
             {{range .GetTopics}}
             <a href="#" class="topic-tag clickable-topic" 
                data-topic="{{.}}"
-               hx-get="?page=1"
-               hx-vals='{"topic":"{{.}}"}'
+               hx-get="?page=1&topic={{urlquery .}}"
+               hx-replace-url="true"
                hx-trigger="click"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"

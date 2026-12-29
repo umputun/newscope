@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
-	_ "modernc.org/sqlite" // pure Go SQLite driver
 )
 
 //go:embed schema.sql
@@ -35,6 +34,10 @@ type Repositories struct {
 func NewRepositories(ctx context.Context, cfg Config) (*Repositories, error) {
 	if cfg.DSN == "" {
 		cfg.DSN = "file:newscope.db?cache=shared&mode=rwc&_txlock=immediate"
+	}
+
+	if err := registerFeedHost(); err != nil {
+		return nil, fmt.Errorf("register feed_host function: %w", err)
 	}
 
 	// busy_timeout and foreign_keys are per-connection settings, in the dsn the driver applies them to every
