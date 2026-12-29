@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -299,6 +300,64 @@ func TestHTTPExtractor_Extract_ErrorCases(t *testing.T) {
 			_, err := extractor.Extract(ctx, url)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.expectedErr)
+		})
+	}
+}
+
+func TestHTTPExtractor_Extract_Downloads(t *testing.T) {
+	page := "<html><body><article><p>" + strings.Repeat("A sentence of the article. ", 20) + "</p></article></body></html>"
+	padded := func(size int) string { return page + strings.Repeat(" ", size-len(page)) }
+	cut := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Length", "100000")
+		_, _ = w.Write([]byte(page))
+	}
+	send := func(body string) func(w http.ResponseWriter) {
+		return func(w http.ResponseWriter) { _, _ = w.Write([]byte(body)) }
+	}
+	status := func(code int) func(w http.ResponseWriter) {
+		return func(w http.ResponseWriter) { w.WriteHeader(code) }
+	}
+
+	tests := []struct {
+		name      string
+		responses []func(w http.ResponseWriter)
+		downloads int
+		err       string
+	}{
+		{name: "page at the limit", responses: []func(http.ResponseWriter){send(padded(maxPageSize))}, downloads: 1},
+		{name: "page over the limit", responses: []func(http.ResponseWriter){send(padded(maxPageSize + 1))}, downloads: 1,
+			err: "page is larger than 10485760 bytes"},
+		{name: "empty page", responses: []func(http.ResponseWriter){send("")}, downloads: 1, err: "extract content"},
+		{name: "page with no text", responses: []func(http.ResponseWriter){send("<html><body></body></html>")}, downloads: 1,
+			err: "extract content"},
+		{name: "short page", responses: []func(http.ResponseWriter){send("<html><body><p>Too short.</p></body></html>")},
+			downloads: 1, err: "too short"},
+		{name: "server error", responses: []func(http.ResponseWriter){status(500)}, downloads: 3, err: "server error: 500"},
+		{name: "server error, then page", responses: []func(http.ResponseWriter){status(429), send(page)}, downloads: 2},
+		{name: "interrupted download, then page", responses: []func(http.ResponseWriter){cut, send(page)}, downloads: 2},
+		{name: "not found", responses: []func(http.ResponseWriter){status(404)}, downloads: 1, err: "client error: 404"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var downloads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				n := int(downloads.Add(1))
+				tt.responses[min(n, len(tt.responses))-1](w)
+			}))
+			defer server.Close()
+
+			extractor := NewHTTPExtractor(time.Minute, "Newscope/1.0")
+			extractor.SetRetryConfig(3, time.Millisecond, time.Millisecond, 0)
+			result, err := extractor.Extract(context.Background(), server.URL)
+			assert.Equal(t, tt.downloads, int(downloads.Load()))
+			if tt.err != "" {
+				require.ErrorContains(t, err, tt.err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, result.Content, "A sentence of the article.")
 		})
 	}
 }

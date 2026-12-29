@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"github.com/markusmobius/go-trafilatura"
 	"golang.org/x/net/html"
 )
+
+const maxPageSize = 10 * 1024 * 1024
 
 // clientError represents non-retryable client errors
 type clientError struct {
@@ -102,11 +105,68 @@ func (e *HTTPExtractor) Extract(ctx context.Context, urlStr string) (*ExtractRes
 		return nil, fmt.Errorf("invalid URL: %s", urlStr)
 	}
 
-	var result *ExtractResult
+	page, err := e.download(ctx, urlStr)
+	if err != nil {
+		return nil, err
+	}
+
+	// configure trafilatura options
+	opts := trafilatura.Options{
+		EnableFallback:  true,
+		ExcludeComments: true,
+		ExcludeTables:   false,
+		IncludeImages:   e.includeImages,
+		IncludeLinks:    e.includeLinks,
+		Deduplicate:     true,
+		OriginalURL:     parsedURL,
+	}
+
+	// extract content
+	extracted, err := trafilatura.Extract(bytes.NewReader(page), opts)
+	if err != nil {
+		return nil, fmt.Errorf("extract content: %w", err)
+	}
+
+	if extracted == nil || extracted.ContentText == "" {
+		return nil, fmt.Errorf("no content extracted")
+	}
+
+	// clean up content
+	content := strings.TrimSpace(extracted.ContentText)
+
+	// check minimum text length
+	if len(content) < e.minTextLength {
+		return nil, fmt.Errorf("content too short: %d chars", len(content))
+	}
+
+	// extract rich content with simplified HTML if available
+	richContent := ""
+	if extracted.ContentNode != nil {
+		richContent = extractRichContent(extracted.ContentNode)
+	}
+
+	// build result
+	result := &ExtractResult{
+		Content:     content,
+		RichContent: richContent,
+		Title:       extracted.Metadata.Title,
+		URL:         urlStr,
+	}
+
+	// use metadata date if available
+	if !extracted.Metadata.Date.IsZero() {
+		result.Date = extracted.Metadata.Date
+	}
+
+	return result, nil
+}
+
+// download gets the page with retries. extraction stays outside, only a failed download can benefit from a retry
+func (e *HTTPExtractor) download(ctx context.Context, urlStr string) ([]byte, error) {
+	var page []byte
 	termErr := &clientError{} // terminal error for client errors
 
-	// retry with exponential backoff for network/server errors
-	err = repeater.NewBackoff(e.retryAttempts, e.retryInitialDelay,
+	err := repeater.NewBackoff(e.retryAttempts, e.retryInitialDelay,
 		repeater.WithMaxDelay(e.retryMaxDelay),
 		repeater.WithJitter(e.retryJitter),
 	).Do(ctx, func() error {
@@ -154,53 +214,15 @@ func (e *HTTPExtractor) Extract(ctx context.Context, urlStr string) (*ExtractRes
 			return termErr
 		}
 
-		// configure trafilatura options
-		opts := trafilatura.Options{
-			EnableFallback:  true,
-			ExcludeComments: true,
-			ExcludeTables:   false,
-			IncludeImages:   e.includeImages,
-			IncludeLinks:    e.includeLinks,
-			Deduplicate:     true,
-			OriginalURL:     parsedURL,
-		}
-
-		// extract content
-		extracted, err := trafilatura.Extract(resp.Body, opts)
+		// one byte over the limit tells a page that is too big from one that fits exactly
+		page, err = io.ReadAll(io.LimitReader(resp.Body, maxPageSize+1))
 		if err != nil {
-			return fmt.Errorf("extract content: %w", err)
+			return fmt.Errorf("read page: %w", err)
 		}
-
-		if extracted == nil || extracted.ContentText == "" {
-			return fmt.Errorf("no content extracted")
-		}
-
-		// clean up content
-		content := strings.TrimSpace(extracted.ContentText)
-
-		// check minimum text length
-		if len(content) < e.minTextLength {
-			// too short content is not retryable
-			return fmt.Errorf("content too short: %d chars", len(content))
-		}
-
-		// extract rich content with simplified HTML if available
-		richContent := ""
-		if extracted.ContentNode != nil {
-			richContent = extractRichContent(extracted.ContentNode)
-		}
-
-		// build result
-		result = &ExtractResult{
-			Content:     content,
-			RichContent: richContent,
-			Title:       extracted.Metadata.Title,
-			URL:         urlStr,
-		}
-
-		// use metadata date if available
-		if !extracted.Metadata.Date.IsZero() {
-			result.Date = extracted.Metadata.Date
+		if len(page) > maxPageSize {
+			termErr.code = resp.StatusCode
+			termErr.message = fmt.Sprintf("page is larger than %d bytes", maxPageSize)
+			return termErr
 		}
 
 		return nil
@@ -210,7 +232,7 @@ func (e *HTTPExtractor) Extract(ctx context.Context, urlStr string) (*ExtractRes
 		return nil, err
 	}
 
-	return result, nil
+	return page, nil
 }
 
 // extractRichContent extracts content from HTML node preserving simplified HTML structure

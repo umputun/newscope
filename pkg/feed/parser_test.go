@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,6 +151,45 @@ func TestParser_Parse_Errors(t *testing.T) {
 		_, err := parser.Parse(context.Background(), "not-a-url")
 		require.Error(t, err)
 	})
+}
+
+func TestParser_Parse_SizeLimit(t *testing.T) {
+	formats := map[string][2]string{
+		"rss":  {`<rss version="2.0"><channel><item><title>First</title></item><item><title>`, `</title></item></channel></rss>`},
+		"atom": {`<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>First</title></entry><entry><title>`, `</title></entry></feed>`},
+		"json": {`{"version":"https://jsonfeed.org/version/1","items":[{"title":"First"},{"title":"`, `"}]}`},
+	}
+
+	for format, parts := range formats {
+		for name, size := range map[string]int{"at the limit": maxFeedSize, "over the limit": maxFeedSize + 1} {
+			t.Run(format+" "+name, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = w.Write([]byte(parts[0] + strings.Repeat("a", size-len(parts[0])-len(parts[1])) + parts[1]))
+				}))
+				defer server.Close()
+
+				feed, err := NewParser(time.Minute, "TestAgent/1.0").Parse(context.Background(), server.URL)
+				if size > maxFeedSize {
+					require.ErrorContains(t, err, "feed is larger than 10485760 bytes")
+					return
+				}
+				require.NoError(t, err)
+				assert.Len(t, feed.Items, 2)
+			})
+		}
+	}
+}
+
+func TestParser_Parse_BrokenAfterFeed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "200000")
+		_, _ = w.Write([]byte(`<rss version="2.0"><channel><item><title>` + strings.Repeat("a", 100_000) + `</title></item></channel></rss>`))
+	}))
+	defer server.Close()
+
+	feed, err := NewParser(5*time.Second, "TestAgent/1.0").Parse(context.Background(), server.URL)
+	require.NoError(t, err)
+	assert.Len(t, feed.Items, 1)
 }
 
 func TestParser_Parse_NoGUID(t *testing.T) {
