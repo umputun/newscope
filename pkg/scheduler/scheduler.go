@@ -346,23 +346,26 @@ func (s *Scheduler) processExistingItems(ctx context.Context, processCh chan<- d
 	if n := len(pending.needExtraction); n > 0 {
 		lgr.Printf("[INFO] processing %d items needing extraction on startup", n)
 	}
-	s.queueItems(ctx, processCh, pending.needExtraction, s.itemManager.GetItem)
+	s.queueItems(ctx, processCh, pending.needExtraction)
 
 	if n := len(pending.unclassified); n > 0 {
 		lgr.Printf("[INFO] processing %d unclassified items on startup", n)
 	}
-	s.queueItems(ctx, processCh, pending.unclassified, s.itemManager.GetItemWithExtractedContent)
+	s.queueItems(ctx, processCh, pending.unclassified)
 }
 
-func (s *Scheduler) queueItems(ctx context.Context, processCh chan<- domain.Item, ids []int64,
-	load func(ctx context.Context, id int64) (*domain.Item, error)) {
+func (s *Scheduler) queueItems(ctx context.Context, processCh chan<- domain.Item, ids []int64) {
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return
 		}
-		item, err := load(ctx, id)
+		item, err := s.itemManager.GetItemWithExtractedContent(ctx, id)
 		if err != nil {
 			lgr.Printf("[WARN] failed to load item %d: %v", id, err)
+			continue
+		}
+		// a manual extraction can process the item after the ids were read
+		if item.ContentExtracted && item.Classified {
 			continue
 		}
 		select {

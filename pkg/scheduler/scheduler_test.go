@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -1474,18 +1475,9 @@ func TestScheduler_ProcessExistingItems(t *testing.T) {
 			return []int64{3, 4, 5}, nil
 		}
 
-		itemManager.GetItemFunc = func(ctx context.Context, id int64) (*domain.Item, error) {
-			for _, item := range itemsNeedingExtraction {
-				if item.ID == id {
-					return &item, nil
-				}
-			}
-			return nil, fmt.Errorf("item not found")
-		}
-
 		itemManager.GetItemWithExtractedContentFunc = func(ctx context.Context, id int64) (*domain.Item, error) {
 			// return the item with its extracted content
-			for _, item := range unclassifiedItems {
+			for _, item := range slices.Concat(itemsNeedingExtraction, unclassifiedItems) {
 				if item.ID == id {
 					return &item, nil
 				}
@@ -1670,7 +1662,7 @@ func TestNewScheduler_ExtractionDisabled(t *testing.T) {
 	assert.Contains(t, err.Error(), "disabled")
 }
 
-// startup kept re-reading the same first 100 unclassified items while the llm was failing.
+// a failing llm must not make startup queue the same items again.
 func TestScheduler_StartupQueuesEachItemOnce(t *testing.T) {
 	const total = 150
 	repos := setupTestRepos(t)
@@ -1678,8 +1670,9 @@ func TestScheduler_StartupQueuesEachItemOnce(t *testing.T) {
 		createPendingItem(t, repos, i, "saved text")
 	}
 	extractor, classifier := newTextExtractor("new text"), newFailingClassifier()
+	s := newRepoScheduler(repos, extractor, classifier)
 
-	processPending(t, newRepoScheduler(repos, extractor, classifier))
+	processPending(t, s, s.findPendingItems(t.Context()))
 
 	assert.Len(t, classifier.ClassifyItemsCalls(), total/10)
 	contents := classifiedContents(classifier)
@@ -1697,7 +1690,7 @@ func TestScheduler_StartupExtractsOnlyItemsWithoutSavedText(t *testing.T) {
 	extractor, classifier := newTextExtractor("new text"), newFailingClassifier()
 	s := newRepoScheduler(repos, extractor, classifier)
 
-	processPending(t, s)
+	processPending(t, s, s.findPendingItems(t.Context()))
 
 	require.Len(t, extractor.ExtractCalls(), 1)
 	assert.Equal(t, pending.Link, extractor.ExtractCalls()[0].URL)
@@ -1709,7 +1702,91 @@ func TestScheduler_StartupExtractsOnlyItemsWithoutSavedText(t *testing.T) {
 	assert.Equal(t, saved.Link, extractor.ExtractCalls()[1].URL)
 }
 
-// stopping during startup panicked with a send on the channel this worker had closed.
+func TestScheduler_StartupKeepsTextSavedAfterSnapshot(t *testing.T) {
+	repos := setupTestRepos(t)
+	item := createPendingItem(t, repos, 1, "")
+	extractor, classifier := newTextExtractor("new text"), newFailingClassifier()
+	s := newRepoScheduler(repos, extractor, classifier)
+
+	pending := s.findPendingItems(t.Context())
+	require.Equal(t, []int64{item.ID}, pending.needExtraction)
+	require.NoError(t, repos.Item.UpdateItemExtraction(t.Context(), item.ID, &domain.ExtractedContent{PlainText: "saved text"}))
+	processPending(t, s, pending)
+
+	assert.Empty(t, extractor.ExtractCalls())
+	assert.Equal(t, map[string][]string{item.GUID: {"saved text"}}, classifiedContents(classifier))
+}
+
+func TestScheduler_StartupSkipsItemsProcessedAfterSnapshot(t *testing.T) {
+	repos := setupTestRepos(t)
+	done := createPendingItem(t, repos, 1, "")
+	noText := createPendingItem(t, repos, 2, "")
+	extractor, classifier := newTextExtractor("new text"), newFailingClassifier()
+	s := newRepoScheduler(repos, extractor, classifier)
+
+	pending := s.findPendingItems(t.Context())
+	require.Len(t, pending.needExtraction, 2)
+	require.NoError(t, repos.Item.UpdateItemExtraction(t.Context(), done.ID, &domain.ExtractedContent{PlainText: "saved text"}))
+	for _, id := range []int64{done.ID, noText.ID} {
+		require.NoError(t, repos.Item.UpdateItemClassification(t.Context(), id, &domain.Classification{Score: 5}))
+	}
+	processPending(t, s, pending)
+
+	assert.Equal(t, map[string][]string{noText.GUID: {"new text"}}, classifiedContents(classifier))
+}
+
+func TestScheduler_StartReadsPendingItemsBeforeFeedUpdate(t *testing.T) {
+	feedManager := &mocks.FeedManagerMock{
+		GetFeedsFunc: func(context.Context, bool) ([]domain.Feed, error) { return nil, nil },
+	}
+	itemManager := &mocks.ItemManagerMock{}
+	setupBasicItemManagerMocks(itemManager)
+	var feedReads []int
+	readIDs := func(context.Context) ([]int64, error) {
+		time.Sleep(50 * time.Millisecond)
+		feedReads = append(feedReads, len(feedManager.GetFeedsCalls()))
+		return nil, nil
+	}
+	itemManager.GetUnclassifiedItemIDsFunc = readIDs
+	itemManager.GetItemIDsNeedingExtractionFunc = readIDs
+	itemManager.DeleteOldItemsFunc = func(context.Context, time.Duration, float64) (int64, error) { return 0, nil }
+
+	s := NewScheduler(Params{FeedManager: feedManager, ItemManager: itemManager,
+		Extractor: newTextExtractor("text"), UpdateInterval: time.Hour, CleanupInterval: time.Hour, MaxWorkers: 1})
+	s.Start(t.Context())
+	s.Stop()
+
+	assert.Equal(t, []int{0, 0}, feedReads)
+	assert.NotEmpty(t, feedManager.GetFeedsCalls())
+}
+
+func TestScheduler_ProcessExistingItemsStopsWhileQueueing(t *testing.T) {
+	loaded := make(chan struct{})
+	itemManager := &mocks.ItemManagerMock{
+		GetItemWithExtractedContentFunc: func(_ context.Context, id int64) (*domain.Item, error) {
+			close(loaded)
+			return &domain.Item{ID: id}, nil
+		},
+	}
+	s := &Scheduler{itemManager: itemManager}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	s.wg.Add(1)
+	go func() {
+		defer close(done)
+		s.processExistingItems(ctx, make(chan domain.Item), pendingItems{unclassified: []int64{1}})
+	}()
+
+	<-loaded
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup processing did not stop")
+	}
+}
+
+// processExistingItems sends to the same channel, a close here would make it panic.
 func TestScheduler_FeedUpdateWorkerKeepsSharedChannelOpen(t *testing.T) {
 	feedManager := &mocks.FeedManagerMock{
 		GetFeedsFunc: func(context.Context, bool) ([]domain.Feed, error) { return nil, nil },
@@ -1757,13 +1834,12 @@ func newRepoScheduler(repos *repository.Repositories, extractor Extractor, class
 	})
 }
 
-func processPending(t *testing.T, s *Scheduler) {
+func processPending(t *testing.T, s *Scheduler, pending pendingItems) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
 	processCh := make(chan domain.Item, defaultChannelBufferSize)
-	pending := s.findPendingItems(ctx)
 	s.wg.Add(1)
 	go func() {
 		defer close(processCh)

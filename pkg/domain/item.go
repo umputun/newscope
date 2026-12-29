@@ -24,6 +24,7 @@ type Item struct {
 	UpdatedAt   time.Time
 
 	ContentExtracted bool // set when Content holds the saved article text, not the content from the feed
+	Classified       bool
 }
 
 // ExtractedContent represents extracted article content

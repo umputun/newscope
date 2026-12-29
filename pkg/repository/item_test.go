@@ -292,6 +292,14 @@ func TestItemRepository_GetItemWithExtractedContent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "feed content", res.Content)
 	assert.False(t, res.ContentExtracted)
+	assert.False(t, res.Classified)
+
+	require.NoError(t, repos.Item.UpdateItemClassification(context.Background(), item.ID, &domain.Classification{Score: 5}))
+
+	res, err = repos.Item.GetItemWithExtractedContent(context.Background(), item.ID)
+	require.NoError(t, err)
+	assert.True(t, res.ContentExtracted)
+	assert.True(t, res.Classified)
 }
 
 func TestItemRepository_UpdateItemExtraction(t *testing.T) {

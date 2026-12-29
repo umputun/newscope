@@ -374,5 +374,6 @@ func (r *ItemRepository) toDomainItem(sqlItem *itemSQL) *domain.Item {
 		Published:   sqlItem.Published,
 		CreatedAt:   sqlItem.CreatedAt,
 		UpdatedAt:   sqlItem.UpdatedAt,
+		Classified:  sqlItem.ClassifiedAt != nil,
 	}
 }
