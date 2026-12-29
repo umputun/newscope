@@ -74,7 +74,7 @@
                     hx-swap="innerHTML show:body:top"
                     hx-include="#score-filter, #topic-filter, #feed-filter, #sort-filter{{if .IsSearch}}, #search-query{{end}}"
                     hx-vals='{"liked": "{{if .ShowLikedOnly}}false{{else}}true{{end}}"}'>
-                ★ Liked
+                ★ Liked{{if .ShowLikedOnly}}<input type="hidden" name="liked" value="on">{{end}}
             </button>
             <div class="view-toggle-buttons">
                 <button id="view-expanded" class="btn-view-toggle active" title="Expanded view">⊞</button>

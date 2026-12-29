@@ -270,13 +270,13 @@ func (s *Server) writeHTMXOutOfBandUpdates(w http.ResponseWriter, req articlesPa
 	}
 
 	// update topic dropdown
-	s.writeTopicDropdown(w, req.topics, req.selectedTopic)
+	s.writeTopicDropdown(w, req)
 
 	// update feed dropdown
-	s.writeFeedDropdown(w, req.feeds, req.selectedFeed)
+	s.writeFeedDropdown(w, req)
 
 	// update liked button state
-	s.writeLikedButton(w, req.showLikedOnly)
+	s.writeLikedButton(w, req)
 }
 
 // writeArticlesList renders the articles container with the list of articles
@@ -537,13 +537,15 @@ func (s *Server) renderFeedCard(w http.ResponseWriter, feed *domain.Feed) {
 }
 
 // writeTopicDropdown renders the topic dropdown HTML using a template
-func (s *Server) writeTopicDropdown(w http.ResponseWriter, topics []string, selectedTopic string) {
+func (s *Server) writeTopicDropdown(w http.ResponseWriter, req articlesPageRequest) {
 	data := struct {
 		Topics        []string
 		SelectedTopic string
+		IsSearch      bool
 	}{
-		Topics:        topics,
-		SelectedTopic: selectedTopic,
+		Topics:        req.topics,
+		SelectedTopic: req.selectedTopic,
+		IsSearch:      req.isSearch,
 	}
 	if err := s.templates.ExecuteTemplate(w, "topic-dropdown", data); err != nil {
 		log.Printf("[WARN] failed to write topic dropdown: %v", err)
@@ -551,13 +553,15 @@ func (s *Server) writeTopicDropdown(w http.ResponseWriter, topics []string, sele
 }
 
 // writeFeedDropdown renders the feed dropdown HTML using a template
-func (s *Server) writeFeedDropdown(w http.ResponseWriter, feeds []string, selectedFeed string) {
+func (s *Server) writeFeedDropdown(w http.ResponseWriter, req articlesPageRequest) {
 	data := struct {
 		Feeds        []string
 		SelectedFeed string
+		IsSearch     bool
 	}{
-		Feeds:        feeds,
-		SelectedFeed: selectedFeed,
+		Feeds:        req.feeds,
+		SelectedFeed: req.selectedFeed,
+		IsSearch:     req.isSearch,
 	}
 	if err := s.templates.ExecuteTemplate(w, "feed-dropdown", data); err != nil {
 		log.Printf("[WARN] failed to write feed dropdown: %v", err)
@@ -565,11 +569,13 @@ func (s *Server) writeFeedDropdown(w http.ResponseWriter, feeds []string, select
 }
 
 // writeLikedButton renders the liked button with proper state using a template
-func (s *Server) writeLikedButton(w http.ResponseWriter, showLikedOnly bool) {
+func (s *Server) writeLikedButton(w http.ResponseWriter, req articlesPageRequest) {
 	data := struct {
 		ShowLikedOnly bool
+		IsSearch      bool
 	}{
-		ShowLikedOnly: showLikedOnly,
+		ShowLikedOnly: req.showLikedOnly,
+		IsSearch:      req.isSearch,
 	}
 	if err := s.templates.ExecuteTemplate(w, "liked-button", data); err != nil {
 		log.Printf("[WARN] failed to write liked button: %v", err)

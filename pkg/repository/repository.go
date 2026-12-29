@@ -37,7 +37,13 @@ func NewRepositories(ctx context.Context, cfg Config) (*Repositories, error) {
 		cfg.DSN = "file:newscope.db?cache=shared&mode=rwc&_txlock=immediate"
 	}
 
-	db, err := sqlx.Open("sqlite", cfg.DSN)
+	// busy_timeout is a per-connection setting, in the dsn the driver applies it to every pooled connection.
+	// a timeout already set in the dsn wins over the appended one.
+	sep := "?"
+	if strings.Contains(cfg.DSN, "?") {
+		sep = "&"
+	}
+	db, err := sqlx.Open("sqlite", cfg.DSN+sep+"_busy_timeout=5000")
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -64,7 +70,6 @@ func NewRepositories(ctx context.Context, cfg Config) (*Repositories, error) {
 		"PRAGMA synchronous = NORMAL",
 		"PRAGMA cache_size = -64000", // 64MB cache
 		"PRAGMA temp_store = MEMORY",
-		"PRAGMA busy_timeout = 5000", // 5 second timeout for locks
 	}
 
 	for _, pragma := range pragmas {

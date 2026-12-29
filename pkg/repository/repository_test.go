@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -132,6 +133,36 @@ func TestNewRepositories_InvalidDSN(t *testing.T) {
 
 	_, err := NewRepositories(context.Background(), cfg)
 	assert.Error(t, err)
+}
+
+func TestNewRepositories_BusyTimeoutOnEveryConnection(t *testing.T) {
+	tests := []struct {
+		name string
+		dsn  string
+		want int
+	}{
+		{name: "plain path", dsn: filepath.Join(t.TempDir(), "plain.db"), want: 5000},
+		{name: "file uri with params", dsn: "file:" + filepath.Join(t.TempDir(), "uri.db") + "?mode=rwc&_txlock=immediate", want: 5000},
+		{name: "timeout set in dsn", dsn: "file:" + filepath.Join(t.TempDir(), "set.db") + "?_busy_timeout=10000", want: 10000},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repos, err := NewRepositories(t.Context(), Config{DSN: tt.dsn, MaxOpenConns: 3, MaxIdleConns: 3})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = repos.Close() })
+
+			for i := range 3 {
+				conn, err := repos.DB.Connx(t.Context())
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = conn.Close() })
+
+				var timeout int
+				require.NoError(t, conn.GetContext(t.Context(), &timeout, "PRAGMA busy_timeout"))
+				assert.Equal(t, tt.want, timeout, "connection %d", i)
+			}
+		})
+	}
 }
 
 func TestRepositories_Close(t *testing.T) {
