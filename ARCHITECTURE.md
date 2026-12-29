@@ -228,6 +228,28 @@ Items to process → Channel → Workers → Extract & Classify → Database
    - Shows feedback state
 ```
 
+### Read state and hide-read toggle:
+
+```
+1. The Articles page has a Hide Read toggle next to Liked that adds hide_read=on
+   to the list query. It is ignored by Search, the Liked view and RSS.
+
+2. While the toggle is on, opening a title link or Show Content calls
+   POST /api/v1/articles/{id}/read. MarkItemRead sets items.read_at; the card is
+   dimmed and stays in the list (with its feedback buttons) until the next list load.
+
+3. Read cards show a button that calls DELETE /api/v1/articles/{id}/read to
+   mark the article unread. The per-card button returns the updated card via HTMX.
+
+4. Mark All Read posts the filters rendered into the list plus the render
+   timestamp (before); MarkAllRead updates only items classified at or before
+   that timestamp.
+
+5. Article list pagination uses the last shown article as a keyset cursor
+   (after) and the first shown article for previous (before), so read items
+   disappearing from the filtered list do not shift page offsets.
+```
+
 ## Common Development Tasks
 
 ### Adding a new API endpoint

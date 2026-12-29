@@ -20,6 +20,7 @@ In addition to intelligent feed curation, newscope provides:
 - Modern web UI with multiple view modes
 - Real-time feed updates
 - Full-text search with partial word matching
+- Optional read-state tracking with a **Hide Read** toggle next to **★ Liked**
 
 ## Basic Usage
 
@@ -254,6 +255,17 @@ The **Articles** page provides:
 - Source filtering (clickable feed names)
 - View modes: Expanded (⊞) or Condensed (☰)
 - Sort options: date, score, or source
+- **Hide Read** toggle next to **★ Liked** (see below)
+
+### Read State and Hide Read
+
+The **Hide Read** toggle next to **★ Liked** on the Articles page enables read tracking and hides articles you have already opened. It applies only to the main article list; search results, the **★ Liked** view and generated `/rss` feeds are unaffected.
+
+- With the toggle on, opening an article title or **Show Content** marks the article read (`items.read_at`). The card is dimmed and kept in place with its like/dislike buttons until the list is reloaded; the next list load hides it.
+- Each article card has a read button: unread cards show **Mark Read**, read cards show **✓ Read** which marks the article unread again.
+- **Mark All Read** marks every unread article matching the filters the current list was rendered with (score, topic, feed, liked). It sends the list render timestamp with the request and skips articles classified after the page was rendered.
+- With the toggle off, opening an article does not write anything. Read articles remain visible and can still be marked read/unread manually with the card button.
+- Pagination uses the last shown article as a cursor, so reading articles on a page does not cause the next page to skip articles.
 
 ### Searching Articles
 
@@ -368,6 +380,9 @@ llm:
 - `POST /api/v1/feedback/{id}/{action}` - Submit feedback (like/dislike)
 - `POST /api/v1/extract/{id}` - Extract article content
 - `GET /api/v1/articles/{id}/content` - Get extracted content
+- `POST /api/v1/articles/{id}/read` - Mark an article read (HTMX returns the updated card, otherwise 204)
+- `DELETE /api/v1/articles/{id}/read` - Mark an article unread
+- `POST /api/v1/articles/read-all` - Mark matching unread articles read; form fields: `score`, `topic`, `feed`, `liked`, `before` (render timestamp); returns `{"marked": N}`
 
 ### Feed Management
 

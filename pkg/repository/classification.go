@@ -15,6 +15,9 @@ import (
 	"github.com/umputun/newscope/pkg/domain"
 )
 
+// ErrItemNotFound is returned when an item does not exist.
+var ErrItemNotFound = errors.New("item not found")
+
 // ClassificationRepository handles classification-related database operations
 type ClassificationRepository struct {
 	db *sqlx.DB
@@ -48,6 +51,9 @@ type itemWithFeedSQL struct {
 	// user feedback
 	UserFeedback string     `db:"user_feedback"`
 	FeedbackAt   *time.Time `db:"feedback_at"`
+
+	// read state
+	ReadAt *time.Time `db:"read_at"`
 
 	// metadata
 	CreatedAt time.Time `db:"created_at"`
@@ -108,6 +114,10 @@ func (r *ClassificationRepository) GetClassifiedItems(ctx context.Context, filte
 
 	args := []any{filter.MinScore}
 
+	if filter.HideRead {
+		query += ` AND i.read_at IS NULL`
+	}
+
 	// add topic filter if specified
 	if filter.Topic != "" {
 		query += ` AND EXISTS (
@@ -128,20 +138,21 @@ func (r *ClassificationRepository) GetClassifiedItems(ctx context.Context, filte
 		query += ` AND i.user_feedback = 'like'`
 	}
 
-	// add sorting
-	switch filter.SortBy {
-	case "score":
-		query += ` ORDER BY i.relevance_score DESC, i.published DESC`
-	case "source+date":
-		query += ` ORDER BY f.title ASC, i.published DESC`
-	case "source+score":
-		query += ` ORDER BY f.title ASC, i.relevance_score DESC, i.published DESC`
-	default:
-		query += ` ORDER BY i.published DESC`
+	cursorCond, cursorArgs, reverse, err := r.cursorQuery(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	if cursorCond != "" {
+		query += cursorCond
+		args = append(args, cursorArgs...)
 	}
 
-	// add pagination
-	if filter.Offset > 0 {
+	query += orderByClause(filter.SortBy, reverse)
+
+	if cursorCond != "" {
+		query += ` LIMIT ?`
+		args = append(args, filter.Limit)
+	} else if filter.Offset > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		args = append(args, filter.Limit, filter.Offset)
 	} else {
@@ -154,11 +165,176 @@ func (r *ClassificationRepository) GetClassifiedItems(ctx context.Context, filte
 		return nil, fmt.Errorf("get classified items: %w", err)
 	}
 
+	if reverse {
+		for i, j := 0, len(sqlItems)-1; i < j; i, j = i+1, j-1 {
+			sqlItems[i], sqlItems[j] = sqlItems[j], sqlItems[i]
+		}
+	}
+
 	items := make([]*domain.ClassifiedItem, len(sqlItems))
 	for i, sqlItem := range sqlItems {
 		items[i] = r.toDomainClassifiedItem(&sqlItem)
 	}
 	return items, nil
+}
+
+// cursorRow holds the sort keys of the article used as a pagination cursor.
+type cursorRow struct {
+	ID        int64     `db:"id"`
+	Published time.Time `db:"published"`
+	Score     float64   `db:"relevance_score"`
+	FeedTitle string    `db:"feed_title"`
+}
+
+// cursorQuery returns the keyset pagination condition for the cursor article and
+// whether the result must be reversed (when paging backwards).
+func (r *ClassificationRepository) cursorQuery(ctx context.Context, filter *domain.ItemFilter) (string, []any, bool, error) {
+	cursorID := filter.AfterID
+	reverse := false
+	if cursorID == 0 && filter.BeforeID > 0 {
+		cursorID = filter.BeforeID
+		reverse = true
+	}
+	if cursorID == 0 {
+		return "", nil, false, nil
+	}
+
+	var cursor cursorRow
+	err := r.db.GetContext(ctx, &cursor, `
+		SELECT i.id, i.published, i.relevance_score, f.title AS feed_title
+		FROM items i JOIN feeds f ON i.feed_id = f.id
+		WHERE i.id = ?`, cursorID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil, false, nil
+		}
+		return "", nil, false, fmt.Errorf("load cursor item: %w", err)
+	}
+
+	published := cursor.Published.UTC().Format(SQLiteDateFormat)
+	var cond string
+	var args []any
+	if reverse {
+		switch filter.SortBy {
+		case "score":
+			cond = `(i.relevance_score > ? OR (i.relevance_score = ? AND (i.published > ? OR (i.published = ? AND i.id > ?))))`
+			args = []any{cursor.Score, cursor.Score, published, published, cursor.ID}
+		case "source+date":
+			cond = `(f.title < ? OR (f.title = ? AND (i.published > ? OR (i.published = ? AND i.id > ?))))`
+			args = []any{cursor.FeedTitle, cursor.FeedTitle, published, published, cursor.ID}
+		case "source+score":
+			cond = `(f.title < ? OR (f.title = ? AND (i.relevance_score > ? OR (i.relevance_score = ? AND (i.published > ? OR (i.published = ? AND i.id > ?))))))`
+			args = []any{cursor.FeedTitle, cursor.FeedTitle, cursor.Score, cursor.Score, published, published, cursor.ID}
+		default:
+			cond = `(i.published > ? OR (i.published = ? AND i.id > ?))`
+			args = []any{published, published, cursor.ID}
+		}
+	} else {
+		switch filter.SortBy {
+		case "score":
+			cond = `(i.relevance_score < ? OR (i.relevance_score = ? AND (i.published < ? OR (i.published = ? AND i.id < ?))))`
+			args = []any{cursor.Score, cursor.Score, published, published, cursor.ID}
+		case "source+date":
+			cond = `(f.title > ? OR (f.title = ? AND (i.published < ? OR (i.published = ? AND i.id < ?))))`
+			args = []any{cursor.FeedTitle, cursor.FeedTitle, published, published, cursor.ID}
+		case "source+score":
+			cond = `(f.title > ? OR (f.title = ? AND (i.relevance_score < ? OR (i.relevance_score = ? AND (i.published < ? OR (i.published = ? AND i.id < ?))))))`
+			args = []any{cursor.FeedTitle, cursor.FeedTitle, cursor.Score, cursor.Score, published, published, cursor.ID}
+		default:
+			cond = `(i.published < ? OR (i.published = ? AND i.id < ?))`
+			args = []any{published, published, cursor.ID}
+		}
+	}
+
+	// prepend the previously built WHERE clause with AND
+	// cursorCond is appended after the existing WHERE conditions
+	return ` AND ` + cond, args, reverse, nil
+}
+
+func orderByClause(sortBy string, reverse bool) string {
+	desc, asc := "DESC", "ASC"
+	if reverse {
+		desc, asc = "ASC", "DESC"
+	}
+	switch sortBy {
+	case "score":
+		return fmt.Sprintf(` ORDER BY i.relevance_score %s, i.published %s, i.id %s`, desc, desc, desc)
+	case "source+date":
+		return fmt.Sprintf(` ORDER BY f.title %s, i.published %s, i.id %s`, asc, desc, desc)
+	case "source+score":
+		return fmt.Sprintf(` ORDER BY f.title %s, i.relevance_score %s, i.published %s, i.id %s`, asc, desc, desc, desc)
+	default:
+		return fmt.Sprintf(` ORDER BY i.published %s, i.id %s`, desc, desc)
+	}
+}
+
+// MarkItemRead marks an item as read or unread.
+func (r *ClassificationRepository) MarkItemRead(ctx context.Context, itemID int64, read bool) error {
+	var err error
+	var res sql.Result
+	if read {
+		res, err = r.db.ExecContext(ctx, "UPDATE items SET read_at = COALESCE(read_at, datetime('now')) WHERE id = ?", itemID)
+	} else {
+		res, err = r.db.ExecContext(ctx, "UPDATE items SET read_at = NULL WHERE id = ?", itemID)
+	}
+	if err != nil {
+		return fmt.Errorf("mark item read: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("mark item read rows affected: %w", err)
+	}
+	if affected == 0 {
+		return fmt.Errorf("%w: item %d", ErrItemNotFound, itemID)
+	}
+	return nil
+}
+
+// MarkAllRead marks every unread classified item matching the filter as read.
+// Items classified after filter.ClassifiedBefore are skipped.
+func (r *ClassificationRepository) MarkAllRead(ctx context.Context, filter *domain.ItemFilter) (int64, error) {
+	if filter == nil {
+		filter = &domain.ItemFilter{}
+	}
+	query := `
+		UPDATE items SET read_at = datetime('now')
+		WHERE id IN (
+			SELECT i.id FROM items i
+			JOIN feeds f ON i.feed_id = f.id
+			WHERE i.classified_at IS NOT NULL
+			AND i.read_at IS NULL
+			AND i.relevance_score >= ?`
+	args := []any{filter.MinScore}
+
+	if filter.ClassifiedBefore != nil {
+		query += ` AND i.classified_at <= ?`
+		args = append(args, filter.ClassifiedBefore.UTC().Format(SQLiteDateFormat))
+	}
+	if filter.Topic != "" {
+		query += ` AND EXISTS (
+			SELECT 1 FROM json_each(i.topics)
+			WHERE json_each.value = ?
+		)`
+		args = append(args, filter.Topic)
+	}
+	if filter.FeedName != "" {
+		query += ` AND (f.title = ? OR f.title = '' AND ? LIKE '%' || REPLACE(REPLACE(SUBSTR(f.url, INSTR(f.url, '://') + 3), 'www.', ''), '/', '') || '%')`
+		args = append(args, filter.FeedName, filter.FeedName)
+	}
+	if filter.ShowLikedOnly {
+		query += ` AND i.user_feedback = 'like'`
+	}
+	query += `)`
+
+	res, err := r.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("mark all read: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("mark all read rows affected: %w", err)
+	}
+	return affected, nil
 }
 
 // GetClassifiedItem returns a single classified item with feed information
@@ -176,7 +352,7 @@ func (r *ClassificationRepository) GetClassifiedItem(ctx context.Context, itemID
 	var sqlItem itemWithFeedSQL
 	if err := r.db.GetContext(ctx, &sqlItem, query, itemID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("item not found")
+			return nil, ErrItemNotFound
 		}
 		return nil, fmt.Errorf("get classified item: %w", err)
 	}
@@ -419,6 +595,7 @@ func (r *ClassificationRepository) toDomainClassifiedItem(sqlItem *itemWithFeedS
 			Published:   sqlItem.Published,
 			CreatedAt:   sqlItem.CreatedAt,
 			UpdatedAt:   sqlItem.UpdatedAt,
+			ReadAt:      sqlItem.ReadAt,
 		},
 		FeedName: sqlItem.FeedTitle,
 		FeedURL:  sqlItem.FeedURL,
@@ -466,6 +643,10 @@ func (r *ClassificationRepository) GetClassifiedItemsCount(ctx context.Context, 
 		AND i.classified_at IS NOT NULL`
 
 	args := []any{filter.MinScore}
+
+	if filter.HideRead {
+		query += ` AND i.read_at IS NULL`
+	}
 
 	// add topic filter if specified
 	if filter.Topic != "" {

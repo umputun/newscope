@@ -19,7 +19,7 @@
                hx-trigger="change"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
-               hx-include="#topic-filter, #feed-filter, #sort-filter, #liked-toggle{{if .IsSearch}}, #search-query{{end}}">
+               hx-include="#topic-filter, #feed-filter, #sort-filter, #liked-toggle, #hide-read-param{{if .IsSearch}}, #search-query{{end}}">
         <span id="score-value">{{.MinScore}}</span>
         
         <!-- Topic filter -->
@@ -29,7 +29,7 @@
                 hx-trigger="change"
                 hx-target="#articles-with-pagination"
                 hx-swap="innerHTML show:body:top"
-                hx-include="#score-filter, #feed-filter, #sort-filter, #liked-toggle{{if .IsSearch}}, #search-query{{end}}">
+                hx-include="#score-filter, #feed-filter, #sort-filter, #liked-toggle, #hide-read-param{{if .IsSearch}}, #search-query{{end}}">
             <option value="">All Topics</option>
             {{range .Topics}}
             <option value="{{.}}" {{if eq $.SelectedTopic .}}selected{{end}}>{{.}}</option>
@@ -43,7 +43,7 @@
                 hx-trigger="change"
                 hx-target="#articles-with-pagination"
                 hx-swap="innerHTML show:body:top"
-                hx-include="#score-filter, #topic-filter, #sort-filter, #liked-toggle{{if .IsSearch}}, #search-query{{end}}">
+                hx-include="#score-filter, #topic-filter, #sort-filter, #liked-toggle, #hide-read-param{{if .IsSearch}}, #search-query{{end}}">
             <option value="">All Feeds</option>
             {{range .Feeds}}
             <option value="{{.}}" {{if eq $.SelectedFeed .}}selected{{end}}>{{.}}</option>
@@ -57,7 +57,7 @@
                 hx-trigger="change"
                 hx-target="#articles-with-pagination"
                 hx-swap="innerHTML show:body:top"
-                hx-include="#score-filter, #topic-filter, #feed-filter, #liked-toggle{{if .IsSearch}}, #search-query{{end}}">
+                hx-include="#score-filter, #topic-filter, #feed-filter, #liked-toggle, #hide-read-param{{if .IsSearch}}, #search-query{{end}}">
             <option value="published" {{if eq .SelectedSort "published"}}selected{{end}}>Date</option>
             <option value="score" {{if eq .SelectedSort "score"}}selected{{end}}>Score</option>
             <option value="source+date" {{if eq .SelectedSort "source+date"}}selected{{end}}>Source + Date</option>
@@ -72,10 +72,11 @@
                     hx-trigger="click"
                     hx-target="#articles-with-pagination"
                     hx-swap="innerHTML show:body:top"
-                    hx-include="#score-filter, #topic-filter, #feed-filter, #sort-filter{{if .IsSearch}}, #search-query{{end}}"
+                    hx-include="#score-filter, #topic-filter, #feed-filter, #sort-filter, #hide-read-param{{if .IsSearch}}, #search-query{{end}}"
                     hx-vals='{"liked": "{{if .ShowLikedOnly}}false{{else}}true{{end}}"}'>
                 ★ Liked
             </button>
+            {{template "hide-read-control" .}}
             <div class="view-toggle-buttons">
                 <button id="view-expanded" class="btn-view-toggle active" title="Expanded view">⊞</button>
                 <button id="view-condensed" class="btn-view-toggle" title="Condensed view">☰</button>
@@ -85,7 +86,7 @@
 </div>
 
 <div id="articles-with-pagination">
-    <div id="articles-container" class="view-expanded">
+    <div id="articles-container" class="view-expanded" data-hide-read="{{.HideRead}}">
         <div id="articles-list">
             {{range .Articles}}
             {{template "article-card.html" .}}
@@ -246,6 +247,77 @@ document.addEventListener('click', function(event) {
                         event.target.classList.contains('clickable-feed'))) {
         event.preventDefault();
     }
+});
+
+// Mark every article matching the server-rendered list filters as read
+function markAllRead() {
+    const btn = document.getElementById('mark-all-read');
+    if (!btn || !confirm('Mark all articles matching the current filters as read?')) return;
+    const params = new URLSearchParams();
+    if (btn.dataset.score !== undefined && btn.dataset.score !== '' && btn.dataset.score !== '0') params.set('score', btn.dataset.score);
+    if (btn.dataset.topic) params.set('topic', btn.dataset.topic);
+    if (btn.dataset.feed) params.set('feed', btn.dataset.feed);
+    if (btn.dataset.liked === 'true') params.set('liked', 'on');
+    if (btn.dataset.before) params.set('before', btn.dataset.before);
+    fetch('/api/v1/articles/read-all', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: params.toString()
+    }).then(function(resp) {
+        if (!resp.ok) throw new Error('mark all read failed');
+        return resp.json();
+    }).then(function() {
+        const query = new URLSearchParams();
+        if (btn.dataset.score !== undefined && btn.dataset.score !== '' && btn.dataset.score !== '0') query.set('score', btn.dataset.score);
+        if (btn.dataset.topic) query.set('topic', btn.dataset.topic);
+        if (btn.dataset.feed) query.set('feed', btn.dataset.feed);
+        if (btn.dataset.sort && btn.dataset.sort !== 'published') query.set('sort', btn.dataset.sort);
+        if (btn.dataset.liked === 'true') query.set('liked', 'on');
+        if (btn.dataset.hideRead === 'true') query.set('hide_read', 'on');
+        const qs = query.toString();
+        window.location.href = '/articles' + (qs ? '?' + qs : '');
+    }).catch(function() {
+        alert('Failed to mark all articles as read');
+    });
+}
+
+function updateReadCard(card, html) {
+    const template = document.createElement('template');
+    template.innerHTML = html.trim();
+    const updated = template.content.querySelector('.article-card');
+    if (!updated) return;
+    card.className = updated.className;
+    ['btn-mark-read', 'btn-mark-read-small'].forEach(function(cls) {
+        const oldBtn = card.querySelector('.' + cls);
+        const newBtn = updated.querySelector('.' + cls);
+        if (oldBtn && newBtn) oldBtn.replaceWith(newBtn);
+    });
+    if (window.htmx) htmx.process(card);
+}
+
+// Record a read when opening an article while the hide-read toggle is on.
+// With the toggle off, opening an article does not write anything.
+document.addEventListener('click', function(event) {
+    const card = event.target.closest('.article-card');
+    if (!card) return;
+    const list = document.getElementById('articles-container');
+    if (!list || list.dataset.hideRead !== 'true') return;
+    const isTitle = event.target.closest('a.article-title-link');
+    const isContent = event.target.closest('button.btn-content');
+    if (!isTitle && !isContent) return;
+    if (card.classList.contains('read')) return;
+    const articleID = card.dataset.articleId;
+    if (!articleID) return;
+    fetch('/api/v1/articles/' + encodeURIComponent(articleID) + '/read', {
+        method: 'POST',
+        headers: {'HX-Request': 'true'},
+        keepalive: true
+    }).then(function(resp) {
+        if (!resp.ok) throw new Error('read status failed');
+        return resp.text();
+    }).then(function(html) {
+        updateReadCard(card, html);
+    }).catch(function() {});
 });
 
 </script>

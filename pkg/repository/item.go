@@ -52,6 +52,9 @@ type itemSQL struct {
 	UserFeedback string     `db:"user_feedback"`
 	FeedbackAt   *time.Time `db:"feedback_at"`
 
+	// read state
+	ReadAt *time.Time `db:"read_at"`
+
 	// metadata
 	CreatedAt time.Time `db:"created_at"`
 	UpdatedAt time.Time `db:"updated_at"`
@@ -387,5 +390,6 @@ func (r *ItemRepository) toDomainItem(sqlItem *itemSQL) *domain.Item {
 		Published:   sqlItem.Published,
 		CreatedAt:   sqlItem.CreatedAt,
 		UpdatedAt:   sqlItem.UpdatedAt,
+		ReadAt:      sqlItem.ReadAt,
 	}
 }

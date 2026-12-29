@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -76,6 +77,11 @@ type articlesPageRequest struct {
 	selectedFeed  string
 	selectedSort  string
 	showLikedOnly bool
+	hideRead      bool
+	renderedAt    string
+	cursorMode    bool
+	prevURL       string
+	nextURL       string
 	// pagination
 	currentPage int
 	totalPages  int
@@ -98,9 +104,61 @@ type commonPageData struct {
 	SelectedSort string
 }
 
+func parseHideRead(v string) bool {
+	return v == "true" || v == "on" || v == "1"
+}
+
+func parseCursorID(v string) int64 {
+	id, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || id < 0 {
+		return 0
+	}
+	return id
+}
+
+func buildArticlesURL(minScore float64, topic, feed, sortBy string, showLikedOnly, hideRead bool, afterID, beforeID int64, page int) string {
+	values := url.Values{}
+	if page > 1 {
+		values.Set("page", strconv.Itoa(page))
+	}
+	if minScore > 0 {
+		values.Set("score", strconv.FormatFloat(minScore, 'f', -1, 64))
+	}
+	if topic != "" {
+		values.Set("topic", topic)
+	}
+	if feed != "" {
+		values.Set("feed", feed)
+	}
+	if sortBy != "" && sortBy != "published" {
+		values.Set("sort", sortBy)
+	}
+	if showLikedOnly {
+		values.Set("liked", "on")
+	}
+	if hideRead {
+		values.Set("hide_read", "on")
+	}
+	if afterID > 0 {
+		values.Set("after", strconv.FormatInt(afterID, 10))
+	}
+	if beforeID > 0 {
+		values.Set("before", strconv.FormatInt(beforeID, 10))
+	}
+	if len(values) == 0 {
+		return "/articles"
+	}
+	return "/articles?" + values.Encode()
+}
+
+func renderTimeString(t time.Time) string {
+	return t.UTC().Format("2006-01-02 15:04:05")
+}
+
 // articlesHandler displays the main articles page
 func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	renderedAt := renderTimeString(time.Now())
 
 	// get query parameters
 	minScore := 0.0
@@ -116,8 +174,11 @@ func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 		sortBy = "published" // default sort
 	}
 	showLikedOnly := r.URL.Query().Get("liked") == "true" || r.URL.Query().Get("liked") == "on"
+	hideRead := parseHideRead(r.URL.Query().Get("hide_read")) && !showLikedOnly
+	afterID := parseCursorID(r.URL.Query().Get("after"))
+	beforeID := parseCursorID(r.URL.Query().Get("before"))
 
-	// get page parameter
+	// get page parameter (used for display with cursor pagination)
 	page := 1
 	if pageStr := r.URL.Query().Get("page"); pageStr != "" {
 		if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
@@ -125,21 +186,38 @@ func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// get articles with classification
+	// get articles with classification; fetch one extra to detect a next page
 	pageSize := s.GetPageSize()
 	req := domain.ArticlesRequest{
 		MinScore:      minScore,
 		Topic:         topic,
 		FeedName:      feedName,
 		SortBy:        sortBy,
-		Limit:         pageSize,
-		Page:          page,
+		Limit:         pageSize + 1,
 		ShowLikedOnly: showLikedOnly,
+		HideRead:      hideRead,
+		AfterID:       afterID,
+		BeforeID:      beforeID,
 	}
 	articles, err := s.db.GetClassifiedItemsWithFilters(ctx, req)
 	if err != nil {
 		s.respondWithError(w, http.StatusInternalServerError, "Failed to load articles", err)
 		return
+	}
+	hasNext, hasPrev := false, false
+	if beforeID > 0 {
+		// backwards query returns one extra item from the page before this one at the front
+		hasPrev = len(articles) > pageSize
+		if hasPrev {
+			articles = articles[1:]
+		}
+		hasNext = len(articles) > 0
+	} else {
+		hasNext = len(articles) > pageSize
+		if hasNext {
+			articles = articles[:pageSize]
+		}
+		hasPrev = afterID > 0 && len(articles) > 0
 	}
 
 	// get total count for pagination
@@ -149,10 +227,15 @@ func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// calculate pagination info
+	prevURL := ""
+	if hasPrev && len(articles) > 0 {
+		prevURL = buildArticlesURL(minScore, topic, feedName, sortBy, showLikedOnly, hideRead, 0, articles[0].ID, max(page-1, 1))
+	}
+	nextURL := ""
+	if hasNext && len(articles) > 0 {
+		nextURL = buildArticlesURL(minScore, topic, feedName, sortBy, showLikedOnly, hideRead, articles[len(articles)-1].ID, 0, page+1)
+	}
 	totalPages := (totalCount + pageSize - 1) / pageSize
-	hasNext := page < totalPages
-	hasPrev := page > 1
 
 	// get topics filtered by current score
 	topics, err := s.db.GetTopicsFiltered(ctx, minScore)
@@ -178,6 +261,11 @@ func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 			selectedFeed:  feedName,
 			selectedSort:  sortBy,
 			showLikedOnly: showLikedOnly,
+			hideRead:      hideRead,
+			renderedAt:    renderedAt,
+			cursorMode:    true,
+			prevURL:       prevURL,
+			nextURL:       nextURL,
 			// pagination
 			currentPage: page,
 			totalPages:  totalPages,
@@ -206,6 +294,12 @@ func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 		SelectedTopic string
 		SelectedFeed  string
 		ShowLikedOnly bool
+		HideRead      bool
+		RenderedAt    string
+		CursorMode    bool
+		PrevURL       string
+		NextURL       string
+		OOB           bool
 		// pagination
 		CurrentPage int
 		TotalPages  int
@@ -230,6 +324,12 @@ func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 		SelectedTopic: topic,
 		SelectedFeed:  feedName,
 		ShowLikedOnly: showLikedOnly,
+		HideRead:      hideRead,
+		RenderedAt:    renderedAt,
+		CursorMode:    true,
+		PrevURL:       prevURL,
+		NextURL:       nextURL,
+		OOB:           false,
 		// pagination
 		CurrentPage: page,
 		TotalPages:  totalPages,
@@ -256,7 +356,7 @@ func (s *Server) handleHTMXArticlesRequest(w http.ResponseWriter, r *http.Reques
 	viewMode := getViewMode(r)
 
 	// render articles list with container
-	s.writeArticlesList(w, req.articles, viewMode)
+	s.writeArticlesList(w, req.articles, viewMode, req.hideRead)
 
 	// render pagination controls
 	s.writePaginationControls(w, req)
@@ -277,12 +377,15 @@ func (s *Server) writeHTMXOutOfBandUpdates(w http.ResponseWriter, req articlesPa
 
 	// update liked button state
 	s.writeLikedButton(w, req.showLikedOnly)
+
+	// update hide-read control and mark-all-read button
+	s.writeHideReadControl(w, req)
 }
 
 // writeArticlesList renders the articles container with the list of articles
-func (s *Server) writeArticlesList(w http.ResponseWriter, articles []domain.ClassifiedItem, viewMode string) {
+func (s *Server) writeArticlesList(w http.ResponseWriter, articles []domain.ClassifiedItem, viewMode string, hideRead bool) {
 	// render the complete articles-with-pagination wrapper
-	if _, err := fmt.Fprintf(w, `<div id="articles-container" class="view-%s"><div id="articles-list">`, viewMode); err != nil {
+	if _, err := fmt.Fprintf(w, `<div id="articles-container" class="view-%s" data-hide-read="%t"><div id="articles-list">`, viewMode, hideRead); err != nil {
 		log.Printf("[WARN] failed to write articles container start: %v", err)
 	}
 
@@ -576,6 +679,33 @@ func (s *Server) writeLikedButton(w http.ResponseWriter, showLikedOnly bool) {
 	}
 }
 
+func (s *Server) writeHideReadControl(w http.ResponseWriter, req articlesPageRequest) {
+	data := struct {
+		HideRead      bool
+		ShowLikedOnly bool
+		IsSearch      bool
+		MinScore      float64
+		SelectedTopic string
+		SelectedFeed  string
+		SelectedSort  string
+		RenderedAt    string
+		OOB           bool
+	}{
+		HideRead:      req.hideRead,
+		ShowLikedOnly: req.showLikedOnly,
+		IsSearch:      req.isSearch,
+		MinScore:      req.minScore,
+		SelectedTopic: req.selectedTopic,
+		SelectedFeed:  req.selectedFeed,
+		SelectedSort:  req.selectedSort,
+		RenderedAt:    req.renderedAt,
+		OOB:           true,
+	}
+	if err := s.templates.ExecuteTemplate(w, "hide-read-control", data); err != nil {
+		log.Printf("[WARN] failed to write hide-read control: %v", err)
+	}
+}
+
 // writePaginationControls renders pagination using the pagination template
 func (s *Server) writePaginationControls(w http.ResponseWriter, req articlesPageRequest) {
 	// create template data matching the structure used by full page render
@@ -587,6 +717,10 @@ func (s *Server) writePaginationControls(w http.ResponseWriter, req articlesPage
 		SelectedFeed  string
 		SelectedSort  string
 		ShowLikedOnly bool
+		HideRead      bool
+		CursorMode    bool
+		PrevURL       string
+		NextURL       string
 		CurrentPage   int
 		TotalPages    int
 		PageNumbers   []int
@@ -603,6 +737,10 @@ func (s *Server) writePaginationControls(w http.ResponseWriter, req articlesPage
 		SelectedFeed:  req.selectedFeed,
 		SelectedSort:  req.selectedSort,
 		ShowLikedOnly: req.showLikedOnly,
+		HideRead:      req.hideRead,
+		CursorMode:    req.cursorMode,
+		PrevURL:       req.prevURL,
+		NextURL:       req.nextURL,
 		CurrentPage:   req.currentPage,
 		TotalPages:    req.totalPages,
 		PageNumbers:   req.pageNumbers,
@@ -929,6 +1067,12 @@ func (s *Server) searchHandler(w http.ResponseWriter, r *http.Request) {
 		SelectedTopic string
 		SelectedFeed  string
 		ShowLikedOnly bool
+		HideRead      bool
+		RenderedAt    string
+		CursorMode    bool
+		PrevURL       string
+		NextURL       string
+		OOB           bool
 		// pagination
 		CurrentPage int
 		TotalPages  int
@@ -953,6 +1097,12 @@ func (s *Server) searchHandler(w http.ResponseWriter, r *http.Request) {
 		SelectedTopic: topic,
 		SelectedFeed:  feedName,
 		ShowLikedOnly: showLikedOnly,
+		HideRead:      false,
+		RenderedAt:    renderTimeString(time.Now()),
+		CursorMode:    false,
+		PrevURL:       "",
+		NextURL:       "",
+		OOB:           false,
 		// pagination
 		CurrentPage: page,
 		TotalPages:  totalPages,

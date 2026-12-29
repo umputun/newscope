@@ -43,7 +43,10 @@ CREATE TABLE IF NOT EXISTS items (
     -- User feedback
     user_feedback TEXT DEFAULT '',      -- 'like', 'dislike', 'spam', empty
     feedback_at DATETIME,
-    
+
+    -- Read state
+    read_at DATETIME,
+
     -- Metadata
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,

@@ -1,6 +1,6 @@
 
 {{define "topic-dropdown"}}
-<select id="topic-filter" name="topic" hx-get="/articles" hx-trigger="change" hx-target="#articles-with-pagination" hx-include="#score-filter, #feed-filter" hx-swap-oob="true">
+<select id="topic-filter" name="topic" hx-get="/articles" hx-trigger="change" hx-target="#articles-with-pagination" hx-include="#score-filter, #feed-filter, #hide-read-param" hx-swap-oob="true">
     <option value="">All Topics</option>
     {{range .Topics}}
     <option value="{{.}}" {{if eq . $.SelectedTopic}}selected{{end}}>{{.}}</option>
@@ -9,7 +9,7 @@
 {{end}}
 
 {{define "feed-dropdown"}}
-<select id="feed-filter" name="feed" hx-get="/articles" hx-trigger="change" hx-target="#articles-with-pagination" hx-include="#score-filter, #topic-filter" hx-swap-oob="true">
+<select id="feed-filter" name="feed" hx-get="/articles" hx-trigger="change" hx-target="#articles-with-pagination" hx-include="#score-filter, #topic-filter, #hide-read-param" hx-swap-oob="true">
     <option value="">All Feeds</option>
     {{range .Feeds}}
     <option value="{{.}}" {{if eq . $.SelectedFeed}}selected{{end}}>{{.}}</option>
@@ -24,11 +24,43 @@
         hx-trigger="click"
         hx-target="#articles-with-pagination"
         hx-swap="innerHTML show:body:top"
-        hx-include="#score-filter, #topic-filter, #feed-filter, #sort-filter"
+        hx-include="#score-filter, #topic-filter, #feed-filter, #sort-filter, #hide-read-param"
         hx-vals='{"liked": "{{if .ShowLikedOnly}}false{{else}}true{{end}}"}'
         hx-swap-oob="true">
     ★ Liked
 </button>
+{{end}}
+
+{{define "hide-read-control"}}
+<span id="hide-read-control"{{if .OOB}} hx-swap-oob="true"{{end}}>
+    <input type="hidden" id="hide-read-param" name="hide_read" value="{{if .HideRead}}true{{else}}false{{end}}">
+    {{if and (not .IsSearch) (not .ShowLikedOnly)}}
+    <button id="hide-read-toggle" class="btn-toggle{{if .HideRead}} active{{end}}"
+            title="Hide read articles"
+            hx-get="/articles"
+            hx-trigger="click"
+            hx-target="#articles-with-pagination"
+            hx-swap="innerHTML show:body:top"
+            hx-include="#score-filter, #topic-filter, #feed-filter, #sort-filter"
+            hx-vals='{"hide_read": "{{if .HideRead}}false{{else}}true{{end}}"}'>
+        ✓ Hide Read
+    </button>
+    {{if .HideRead}}
+    <button id="mark-all-read" class="btn-toggle"
+            title="Mark all articles matching this list as read"
+            data-score="{{.MinScore}}"
+            data-topic="{{.SelectedTopic}}"
+            data-feed="{{.SelectedFeed}}"
+            data-sort="{{.SelectedSort}}"
+            data-liked="{{if .ShowLikedOnly}}true{{else}}false{{end}}"
+            data-hide-read="{{if .HideRead}}true{{else}}false{{end}}"
+            data-before="{{.RenderedAt}}"
+            onclick="markAllRead()">
+        ✓ Mark All Read
+    </button>
+    {{end}}
+    {{end}}
+</span>
 {{end}}
 
 {{define "content-toggle-button"}}

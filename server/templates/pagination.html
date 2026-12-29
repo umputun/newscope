@@ -1,5 +1,30 @@
 {{define "pagination"}}
 <div class="pagination" id="pagination">
+    {{if .CursorMode}}
+    {{if or .HasPrev .HasNext}}
+    <div class="pagination-info">
+        Showing {{len .Articles}} of {{.TotalCount}} articles{{if gt .CurrentPage 1}} (Page {{.CurrentPage}}){{end}}
+    </div>
+    <div class="pagination-controls">
+        {{if .HasPrev}}
+            <a href="{{.PrevURL}}" class="pagination-btn"
+               hx-get="{{.PrevURL}}"
+               hx-target="#articles-with-pagination"
+               hx-swap="innerHTML show:body:top"
+               hx-push-url="true"
+               title="Previous page">◀</a>
+        {{end}}
+        {{if .HasNext}}
+            <a href="{{.NextURL}}" class="pagination-btn"
+               hx-get="{{.NextURL}}"
+               hx-target="#articles-with-pagination"
+               hx-swap="innerHTML show:body:top"
+               hx-push-url="true"
+               title="Next page">▶</a>
+        {{end}}
+    </div>
+    {{end}}
+    {{else}}
     {{if gt .TotalPages 1}}
     <div class="pagination-info">
         Showing {{len .Articles}} of {{.TotalCount}} articles (Page {{.CurrentPage}} of {{.TotalPages}})
@@ -53,6 +78,7 @@
                title="Last page">⏭</a>
         {{end}}
     </div>
+    {{end}}
     {{end}}
 </div>
 {{end}}

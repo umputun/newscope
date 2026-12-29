@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -11,7 +12,93 @@ import (
 	"time"
 
 	"github.com/umputun/newscope/pkg/domain"
+	"github.com/umputun/newscope/pkg/repository"
 )
+
+// markReadHandler marks an article as read.
+func (s *Server) markReadHandler(w http.ResponseWriter, r *http.Request) {
+	s.setReadStatus(w, r, true)
+}
+
+// unmarkReadHandler marks an article as unread.
+func (s *Server) unmarkReadHandler(w http.ResponseWriter, r *http.Request) {
+	s.setReadStatus(w, r, false)
+}
+
+func (s *Server) setReadStatus(w http.ResponseWriter, r *http.Request, read bool) {
+	idStr := r.PathValue("id")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		s.respondWithError(w, http.StatusBadRequest, "Invalid article ID", err)
+		return
+	}
+
+	if err := s.db.MarkItemRead(r.Context(), id, read); err != nil {
+		if errors.Is(err, repository.ErrItemNotFound) {
+			s.respondWithError(w, http.StatusNotFound, "Article not found", err)
+			return
+		}
+		s.respondWithError(w, http.StatusInternalServerError, "Failed to update read status", err)
+		return
+	}
+
+	if r.Header.Get("HX-Request") == "true" {
+		article, err := s.db.GetClassifiedItem(r.Context(), id)
+		if err != nil {
+			s.respondWithError(w, http.StatusInternalServerError, "Failed to reload article", err)
+			return
+		}
+		s.renderArticleCard(w, article)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// markAllReadHandler marks every unread article matching the rendered list filters as read.
+func (s *Server) markAllReadHandler(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		s.respondWithError(w, http.StatusBadRequest, "Invalid form data", err)
+		return
+	}
+
+	minScore := 0.0
+	if scoreStr := r.FormValue("score"); scoreStr != "" {
+		score, err := strconv.ParseFloat(scoreStr, 64)
+		if err != nil || score < 0 || score > 10 {
+			s.respondWithError(w, http.StatusBadRequest, "Invalid score", err)
+			return
+		}
+		minScore = score
+	}
+
+	var classifiedBefore *time.Time
+	if before := r.FormValue("before"); before != "" {
+		t, err := time.Parse(repository.SQLiteDateFormat, before)
+		if err != nil {
+			s.respondWithError(w, http.StatusBadRequest, "Invalid before timestamp", err)
+			return
+		}
+		t = t.UTC()
+		classifiedBefore = &t
+	}
+
+	filter := &domain.ItemFilter{
+		MinScore:         minScore,
+		Topic:            r.FormValue("topic"),
+		FeedName:         r.FormValue("feed"),
+		ShowLikedOnly:    r.FormValue("liked") == "true" || r.FormValue("liked") == "on",
+		ClassifiedBefore: classifiedBefore,
+	}
+
+	count, err := s.db.MarkAllRead(r.Context(), filter)
+	if err != nil {
+		s.respondWithError(w, http.StatusInternalServerError, "Failed to mark articles as read", err)
+		return
+	}
+
+	renderJSON(w, r, http.StatusOK, map[string]any{"marked": count})
+}
 
 // statusHandler returns server status
 func (s *Server) statusHandler(w http.ResponseWriter, r *http.Request) {

@@ -44,6 +44,8 @@ type ClassificationRepo interface {
 	GetClassifiedItemsCount(ctx context.Context, filter *domain.ItemFilter) (int, error)
 	GetClassifiedItem(ctx context.Context, itemID int64) (*domain.ClassifiedItem, error)
 	UpdateItemFeedback(ctx context.Context, itemID int64, feedback *domain.Feedback) error
+	MarkItemRead(ctx context.Context, itemID int64, read bool) error
+	MarkAllRead(ctx context.Context, filter *domain.ItemFilter) (int64, error)
 	GetTopics(ctx context.Context) ([]string, error)
 	GetTopicsFiltered(ctx context.Context, minScore float64) ([]string, error)
 	GetTopTopicsByScore(ctx context.Context, minScore float64, limit int) ([]repository.TopicWithScore, error)
@@ -128,6 +130,9 @@ func (r *RepositoryAdapter) GetClassifiedItemsWithFilters(ctx context.Context, r
 		Limit:         req.Limit,
 		Offset:        offset,
 		ShowLikedOnly: req.ShowLikedOnly,
+		HideRead:      req.HideRead,
+		AfterID:       req.AfterID,
+		BeforeID:      req.BeforeID,
 	}
 
 	// get items from repository
@@ -156,6 +161,7 @@ func (r *RepositoryAdapter) GetClassifiedItemsCount(ctx context.Context, req dom
 		SortBy:        req.SortBy,
 		Limit:         req.Limit,
 		ShowLikedOnly: req.ShowLikedOnly,
+		HideRead:      req.HideRead,
 	}
 
 	return r.classificationRepo.GetClassifiedItemsCount(ctx, filter)
@@ -168,6 +174,16 @@ func (r *RepositoryAdapter) UpdateItemFeedback(ctx context.Context, itemID int64
 		Type: feedbackType,
 	}
 	return r.classificationRepo.UpdateItemFeedback(ctx, itemID, domainFeedback)
+}
+
+// MarkItemRead marks an item as read or unread
+func (r *RepositoryAdapter) MarkItemRead(ctx context.Context, itemID int64, read bool) error {
+	return r.classificationRepo.MarkItemRead(ctx, itemID, read)
+}
+
+// MarkAllRead marks all matching unread items as read
+func (r *RepositoryAdapter) MarkAllRead(ctx context.Context, filter *domain.ItemFilter) (int64, error) {
+	return r.classificationRepo.MarkAllRead(ctx, filter)
 }
 
 // GetClassifiedItem returns a single item with classification data

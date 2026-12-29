@@ -1,7 +1,7 @@
-<article class="article-card" data-score="{{.GetRelevanceScore}}">
+<article class="article-card{{if .ReadAt}} read{{end}}" data-article-id="{{.ID}}" data-score="{{.GetRelevanceScore}}">
     <!-- Expanded view header -->
     <div class="article-header expanded-only">
-        <h3><a href="{{.Link}}" target="_blank" rel="noopener">{{unescapeHTML .Title}}</a></h3>
+        <h3><a href="{{.Link}}" target="_blank" rel="noopener" class="article-title-link">{{unescapeHTML .Title}}</a></h3>
         <div class="article-meta">
             <a href="#" class="feed-name clickable-feed"
                data-feed="{{.FeedName}}"
@@ -10,7 +10,7 @@
                hx-trigger="click"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
-               hx-include="#score-filter, #topic-filter, #sort-filter">{{.FeedName}}</a>
+               hx-include="#score-filter, #topic-filter, #sort-filter, #hide-read-param">{{.FeedName}}</a>
             <time datetime="{{.Published.Format "2006-01-02T15:04:05Z07:00"}}">
                 {{.Published.Local.Format "Jan 2, 2006 15:04 MST"}}
             </time>
@@ -20,7 +20,7 @@
     <!-- Condensed view header -->
     <div class="article-header-condensed condensed-only">
         <div class="condensed-main">
-            <h3><a href="{{.Link}}" target="_blank" rel="noopener">{{unescapeHTML .Title}}</a></h3>
+            <h3><a href="{{.Link}}" target="_blank" rel="noopener" class="article-title-link">{{unescapeHTML .Title}}</a></h3>
             <div class="condensed-meta">
                 <a href="#" class="feed-name clickable-feed"
                    data-feed="{{.FeedName}}"
@@ -29,7 +29,7 @@
                    hx-trigger="click"
                    hx-target="#articles-with-pagination"
                    hx-swap="innerHTML show:body:top"
-                   hx-include="#score-filter, #topic-filter, #sort-filter">{{.FeedName}}</a>
+                   hx-include="#score-filter, #topic-filter, #sort-filter, #hide-read-param">{{.FeedName}}</a>
                 <time datetime="{{.Published.Format "2006-01-02T15:04:05Z07:00"}}">
                     {{.Published.Local.Format "Jan 2, 15:04"}}
                 </time>
@@ -37,6 +37,23 @@
             </div>
         </div>
         <div class="condensed-actions">
+            {{if .ReadAt}}
+            <button class="btn-mark-read-small active" title="Mark as unread"
+                    hx-delete="/api/v1/articles/{{.ID}}/read"
+                    hx-swap="outerHTML"
+                    hx-target="closest .article-card"
+                    hx-trigger="click">
+                ✓
+            </button>
+            {{else}}
+            <button class="btn-mark-read-small" title="Mark as read"
+                    hx-post="/api/v1/articles/{{.ID}}/read"
+                    hx-swap="outerHTML"
+                    hx-target="closest .article-card"
+                    hx-trigger="click">
+                ✓
+            </button>
+            {{end}}
             <button class="btn-feedback btn-like-small {{if eq .GetUserFeedback "like"}}active{{end}}"
                     hx-post="/api/v1/feedback/{{.ID}}/like"
                     hx-swap="outerHTML"
@@ -84,12 +101,29 @@
                hx-trigger="click"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
-               hx-include="#score-filter, #feed-filter, #sort-filter">{{.}}</a>
+               hx-include="#score-filter, #feed-filter, #sort-filter, #hide-read-param">{{.}}</a>
             {{end}}
         </div>
         {{end}}
         
         <div class="article-actions">
+            {{if .ReadAt}}
+            <button class="btn-mark-read active" title="Mark as unread"
+                    hx-delete="/api/v1/articles/{{.ID}}/read"
+                    hx-swap="outerHTML"
+                    hx-target="closest .article-card"
+                    hx-trigger="click">
+                ✓ Read
+            </button>
+            {{else}}
+            <button class="btn-mark-read" title="Mark as read"
+                    hx-post="/api/v1/articles/{{.ID}}/read"
+                    hx-swap="outerHTML"
+                    hx-target="closest .article-card"
+                    hx-trigger="click">
+                ✓ Mark Read
+            </button>
+            {{end}}
             <button class="btn-feedback btn-like {{if eq .GetUserFeedback "like"}}active{{end}}"
                     hx-post="/api/v1/feedback/{{.ID}}/like"
                     hx-swap="outerHTML"
