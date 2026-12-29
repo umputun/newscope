@@ -3,6 +3,7 @@ package feed
 import (
 	"encoding/xml"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ func (g *Generator) GenerateRSS(items []domain.ClassifiedItem, topic string, min
 	// build self link
 	selfLink := g.baseURL + "/rss"
 	if topic != "" {
-		selfLink = fmt.Sprintf("%s/rss/%s", g.baseURL, topic)
+		selfLink += "/" + url.PathEscape(topic)
 	}
 
 	// convert items to RSS items

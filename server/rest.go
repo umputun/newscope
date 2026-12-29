@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/umputun/newscope/pkg/domain"
@@ -123,8 +123,8 @@ func (s *Server) createFeedHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	url := r.FormValue("url")
-	if url == "" {
+	feedURL := r.FormValue("url")
+	if feedURL == "" {
 		renderError(w, r, fmt.Errorf("feed URL is required"), http.StatusBadRequest)
 		return
 	}
@@ -138,7 +138,7 @@ func (s *Server) createFeedHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	feed := &domain.Feed{
-		URL:           url,
+		URL:           feedURL,
 		Title:         r.FormValue("title"),
 		FetchInterval: fetchInterval,
 		Enabled:       true,
@@ -329,23 +329,19 @@ func (s *Server) rssBuilderHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// build RSS URL
-	url := "/rss"
+	link := "/rss"
 	if topic != "" {
-		url = fmt.Sprintf("/rss/%s", topic)
+		link += "/" + url.PathEscape(topic)
 	}
 
 	// add score parameter if not default
 	if score != "5.0" {
-		if strings.Contains(url, "?") {
-			url += fmt.Sprintf("&min_score=%s", score)
-		} else {
-			url += fmt.Sprintf("?min_score=%s", score)
-		}
+		link += "?min_score=" + url.QueryEscape(score)
 	}
 
 	// return just the URL text for HTMX to update
 	w.Header().Set("Content-Type", "text/plain")
-	fmt.Fprint(w, url)
+	fmt.Fprint(w, link)
 }
 
 // getPreferencesHandler returns current preference summary and metadata

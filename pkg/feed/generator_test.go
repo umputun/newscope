@@ -86,6 +86,13 @@ func TestGenerator_GenerateRSS(t *testing.T) {
 		assert.Contains(t, rss, `<link xmlns="http://www.w3.org/2005/Atom" href="https://example.com/rss/AI" rel="self" type="application/rss+xml"></link>`)
 	})
 
+	t.Run("self link for topic with special characters", func(t *testing.T) {
+		rss, err := generator.GenerateRSS(items, "c# & ai/ml", 7.0)
+		require.NoError(t, err)
+
+		assert.Contains(t, rss, `href="https://example.com/rss/c%23%20&amp;%20ai%2Fml" rel="self"`)
+	})
+
 	t.Run("empty items", func(t *testing.T) {
 		rss, err := generator.GenerateRSS([]domain.ClassifiedItem{}, "", 5.0)
 		require.NoError(t, err)
