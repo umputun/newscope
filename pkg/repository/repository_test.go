@@ -165,6 +165,28 @@ func TestNewRepositories_BusyTimeoutOnEveryConnection(t *testing.T) {
 	}
 }
 
+func TestNewRepositories_FeedDeleteCascadesOnEveryConnection(t *testing.T) {
+	repos, err := NewRepositories(t.Context(), Config{DSN: filepath.Join(t.TempDir(), "a.db"), MaxOpenConns: 3, MaxIdleConns: 3})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = repos.Close() })
+
+	for i := range 3 {
+		feed := &domain.Feed{URL: fmt.Sprintf("https://example.com/%d", i), Title: "feed", Enabled: true}
+		require.NoError(t, repos.Feed.CreateFeed(t.Context(), feed))
+		item := &domain.Item{FeedID: feed.ID, GUID: "guid", Title: "title", Link: feed.URL + "/item"}
+		require.NoError(t, repos.Item.CreateItem(t.Context(), item))
+		require.NoError(t, repos.Feed.DeleteFeed(t.Context(), feed.ID))
+
+		var count int
+		require.NoError(t, repos.DB.GetContext(t.Context(), &count, "SELECT COUNT(*) FROM items"))
+		assert.Zero(t, count, "connection %d", i)
+
+		conn, err := repos.DB.Connx(t.Context())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+	}
+}
+
 func TestRepositories_Close(t *testing.T) {
 	cfg := Config{
 		DSN:             ":memory:",

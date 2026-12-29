@@ -4,18 +4,16 @@
     <div class="pagination-info">
         Showing {{len .Articles}} of {{.TotalCount}} articles (Page {{.CurrentPage}} of {{.TotalPages}})
     </div>
-    <div class="pagination-controls">
+    <div class="pagination-controls" hx-boost="true">
         {{if .HasPrev}}
             <a href="{{if .IsSearch}}/search{{else}}/articles{{end}}?page=1{{if .IsSearch}}&q={{.SearchQuery}}{{end}}&score={{.MinScore}}&topic={{.SelectedTopic}}&feed={{.SelectedFeed}}&sort={{.SelectedSort}}{{if .ShowLikedOnly}}&liked=on{{end}}" 
                class="pagination-btn"
-               hx-get="{{if .IsSearch}}/search{{else}}/articles{{end}}?page=1{{if .IsSearch}}&q={{.SearchQuery}}{{end}}&score={{.MinScore}}&topic={{.SelectedTopic}}&feed={{.SelectedFeed}}&sort={{.SelectedSort}}{{if .ShowLikedOnly}}&liked=on{{end}}"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
                hx-push-url="true"
                title="First page">⏮</a>
             <a href="{{if .IsSearch}}/search{{else}}/articles{{end}}?page={{sub .CurrentPage 1}}{{if .IsSearch}}&q={{.SearchQuery}}{{end}}&score={{.MinScore}}&topic={{.SelectedTopic}}&feed={{.SelectedFeed}}&sort={{.SelectedSort}}{{if .ShowLikedOnly}}&liked=on{{end}}" 
                class="pagination-btn"
-               hx-get="{{if .IsSearch}}/search{{else}}/articles{{end}}?page={{sub .CurrentPage 1}}{{if .IsSearch}}&q={{.SearchQuery}}{{end}}&score={{.MinScore}}&topic={{.SelectedTopic}}&feed={{.SelectedFeed}}&sort={{.SelectedSort}}{{if .ShowLikedOnly}}&liked=on{{end}}"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
                hx-push-url="true"
@@ -29,7 +27,6 @@
             {{else}}
                 <a href="{{if $.IsSearch}}/search{{else}}/articles{{end}}?page={{$page}}{{if $.IsSearch}}&q={{$.SearchQuery}}{{end}}&score={{$.MinScore}}&topic={{$.SelectedTopic}}&feed={{$.SelectedFeed}}&sort={{$.SelectedSort}}{{if $.ShowLikedOnly}}&liked=on{{end}}" 
                    class="pagination-btn"
-                   hx-get="{{if $.IsSearch}}/search{{else}}/articles{{end}}?page={{$page}}{{if $.IsSearch}}&q={{$.SearchQuery}}{{end}}&score={{$.MinScore}}&topic={{$.SelectedTopic}}&feed={{$.SelectedFeed}}&sort={{$.SelectedSort}}{{if $.ShowLikedOnly}}&liked=on{{end}}"
                    hx-target="#articles-with-pagination"
                    hx-swap="innerHTML show:body:top"
                    hx-push-url="true">{{$page}}</a>
@@ -39,14 +36,12 @@
         {{if .HasNext}}
             <a href="{{if .IsSearch}}/search{{else}}/articles{{end}}?page={{add .CurrentPage 1}}{{if .IsSearch}}&q={{.SearchQuery}}{{end}}&score={{.MinScore}}&topic={{.SelectedTopic}}&feed={{.SelectedFeed}}&sort={{.SelectedSort}}{{if .ShowLikedOnly}}&liked=on{{end}}" 
                class="pagination-btn"
-               hx-get="{{if .IsSearch}}/search{{else}}/articles{{end}}?page={{add .CurrentPage 1}}{{if .IsSearch}}&q={{.SearchQuery}}{{end}}&score={{.MinScore}}&topic={{.SelectedTopic}}&feed={{.SelectedFeed}}&sort={{.SelectedSort}}{{if .ShowLikedOnly}}&liked=on{{end}}"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
                hx-push-url="true"
                title="Next page">▶</a>
             <a href="{{if .IsSearch}}/search{{else}}/articles{{end}}?page={{.TotalPages}}{{if .IsSearch}}&q={{.SearchQuery}}{{end}}&score={{.MinScore}}&topic={{.SelectedTopic}}&feed={{.SelectedFeed}}&sort={{.SelectedSort}}{{if .ShowLikedOnly}}&liked=on{{end}}" 
                class="pagination-btn"
-               hx-get="{{if .IsSearch}}/search{{else}}/articles{{end}}?page={{.TotalPages}}{{if .IsSearch}}&q={{.SearchQuery}}{{end}}&score={{.MinScore}}&topic={{.SelectedTopic}}&feed={{.SelectedFeed}}&sort={{.SelectedSort}}{{if .ShowLikedOnly}}&liked=on{{end}}"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
                hx-push-url="true"

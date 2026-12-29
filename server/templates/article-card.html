@@ -5,12 +5,12 @@
         <div class="article-meta">
             <a href="#" class="feed-name clickable-feed"
                data-feed="{{.FeedName}}"
-               hx-get="/articles"
+               hx-get="?page=1"
                hx-vals='{"feed":"{{.FeedName}}"}'
                hx-trigger="click"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
-               hx-include="#score-filter, #topic-filter, #sort-filter">{{.FeedName}}</a>
+               hx-include="#score-filter, #topic-filter, #sort-filter, #liked-toggle, #search-query">{{.FeedName}}</a>
             <time datetime="{{.Published.Format "2006-01-02T15:04:05Z07:00"}}">
                 {{.Published.Local.Format "Jan 2, 2006 15:04 MST"}}
             </time>
@@ -24,12 +24,12 @@
             <div class="condensed-meta">
                 <a href="#" class="feed-name clickable-feed"
                    data-feed="{{.FeedName}}"
-                   hx-get="/articles"
+                   hx-get="?page=1"
                    hx-vals='{"feed":"{{.FeedName}}"}'
                    hx-trigger="click"
                    hx-target="#articles-with-pagination"
                    hx-swap="innerHTML show:body:top"
-                   hx-include="#score-filter, #topic-filter, #sort-filter">{{.FeedName}}</a>
+                   hx-include="#score-filter, #topic-filter, #sort-filter, #liked-toggle, #search-query">{{.FeedName}}</a>
                 <time datetime="{{.Published.Format "2006-01-02T15:04:05Z07:00"}}">
                     {{.Published.Local.Format "Jan 2, 15:04"}}
                 </time>
@@ -79,12 +79,12 @@
             {{range .GetTopics}}
             <a href="#" class="topic-tag clickable-topic" 
                data-topic="{{.}}"
-               hx-get="/articles"
+               hx-get="?page=1"
                hx-vals='{"topic":"{{.}}"}'
                hx-trigger="click"
                hx-target="#articles-with-pagination"
                hx-swap="innerHTML show:body:top"
-               hx-include="#score-filter, #feed-filter, #sort-filter">{{.}}</a>
+               hx-include="#score-filter, #feed-filter, #sort-filter, #liked-toggle, #search-query">{{.}}</a>
             {{end}}
         </div>
         {{end}}
