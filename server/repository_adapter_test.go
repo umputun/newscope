@@ -244,59 +244,6 @@ func TestRepositoryAdapter_GetClassifiedItemsWithFilters_PassThrough(t *testing.
 	}
 }
 
-func TestGetFeedDisplayName(t *testing.T) {
-	tests := []struct {
-		name     string
-		title    string
-		feedURL  string
-		expected string
-	}{
-		{
-			name:     "title provided",
-			title:    "Tech News Daily",
-			feedURL:  "https://technews.com/feed.xml",
-			expected: "Tech News Daily",
-		},
-		{
-			name:     "no title, extract from URL",
-			title:    "",
-			feedURL:  "https://www.example.com/rss",
-			expected: "example.com",
-		},
-		{
-			name:     "no title, URL without www",
-			title:    "",
-			feedURL:  "https://hackernews.com/feed",
-			expected: "hackernews.com",
-		},
-		{
-			name:     "no title, URL with subdomain",
-			title:    "",
-			feedURL:  "https://blog.github.com/feed.atom",
-			expected: "blog.github.com",
-		},
-		{
-			name:     "no title, invalid URL",
-			title:    "",
-			feedURL:  "not-a-url",
-			expected: "not-a-url",
-		},
-		{
-			name:     "empty title and URL",
-			title:    "",
-			feedURL:  "",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := getFeedDisplayName(tt.title, tt.feedURL)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
 func TestRepositoryAdapter_GetClassifiedItemsCount(t *testing.T) {
 	feedRepo := &mocks.FeedRepoMock{}
 	itemRepo := &mocks.ItemRepoMock{}
@@ -401,7 +348,7 @@ func TestRepositoryAdapter_GetClassifiedItem(t *testing.T) {
 				Link:      "https://example.com/single",
 				Published: now,
 			},
-			FeedName: "",
+			FeedName: "example.com",
 			FeedURL:  "https://example.com/feed",
 			Classification: &domain.Classification{
 				Score:        9.0,
@@ -420,7 +367,7 @@ func TestRepositoryAdapter_GetClassifiedItem(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, item)
 		assert.Equal(t, int64(789), item.ID)
-		assert.Equal(t, "example.com", item.FeedName) // URL hostname extraction
+		assert.Equal(t, "example.com", item.FeedName)
 		assert.InDelta(t, 9.0, item.GetRelevanceScore(), 0.01)
 		assert.Equal(t, &classifiedAt, item.GetClassifiedAt())
 	})

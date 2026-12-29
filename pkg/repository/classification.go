@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,6 +15,10 @@ import (
 
 	"github.com/umputun/newscope/pkg/domain"
 )
+
+// searchTermRe matches a quoted phrase with an optional prefix mark, or a single word. NUL separates terms,
+// FTS5 would end the query at it.
+var searchTermRe = regexp.MustCompile(`"[^"\x00]*"\*?|[^\s"\x00]+`)
 
 // ClassificationRepository handles classification-related database operations
 type ClassificationRepository struct {
@@ -99,7 +104,7 @@ func (r *ClassificationRepository) GetClassifiedItems(ctx context.Context, filte
 	query := `
 		SELECT 
 			i.*,
-			f.title as feed_title,
+			` + feedNameSQL + ` as feed_title,
 			f.url as feed_url
 		FROM items i
 		JOIN feeds f ON i.feed_id = f.id
@@ -119,8 +124,8 @@ func (r *ClassificationRepository) GetClassifiedItems(ctx context.Context, filte
 
 	// add feed filter if specified
 	if filter.FeedName != "" {
-		query += ` AND (f.title = ? OR f.title = '' AND ? LIKE '%' || REPLACE(REPLACE(SUBSTR(f.url, INSTR(f.url, '://') + 3), 'www.', ''), '/', '') || '%')`
-		args = append(args, filter.FeedName, filter.FeedName)
+		query += ` AND ` + feedNameSQL + ` = ?`
+		args = append(args, filter.FeedName)
 	}
 
 	// add liked only filter if specified
@@ -166,7 +171,7 @@ func (r *ClassificationRepository) GetClassifiedItem(ctx context.Context, itemID
 	query := `
 		SELECT 
 			i.*,
-			f.title as feed_title,
+			` + feedNameSQL + ` as feed_title,
 			f.url as feed_url
 		FROM items i
 		JOIN feeds f ON i.feed_id = f.id
@@ -478,8 +483,8 @@ func (r *ClassificationRepository) GetClassifiedItemsCount(ctx context.Context, 
 
 	// add feed filter if specified
 	if filter.FeedName != "" {
-		query += ` AND (f.title = ? OR f.title = '' AND ? LIKE '%' || REPLACE(REPLACE(SUBSTR(f.url, INSTR(f.url, '://') + 3), 'www.', ''), '/', '') || '%')`
-		args = append(args, filter.FeedName, filter.FeedName)
+		query += ` AND ` + feedNameSQL + ` = ?`
+		args = append(args, filter.FeedName)
 	}
 
 	// add liked only filter if specified
@@ -497,18 +502,14 @@ func (r *ClassificationRepository) GetClassifiedItemsCount(ctx context.Context, 
 
 // buildSearchWhereClause builds the common WHERE clause for search queries
 func (r *ClassificationRepository) buildSearchWhereClause(searchQuery string, filter *domain.ItemFilter) (whereClause string, args []any) {
-	// sanitize search query for FTS5 - escape double quotes but allow other operators
-	// this allows OR, AND, NOT operators while preventing injection via quotes
-	sanitizedQuery := strings.ReplaceAll(searchQuery, `"`, `""`)
-
 	// for simple single-word queries, use a hybrid approach:
 	// try FTS5 match first, then fallback to LIKE for substring matching
-	isSingleWord := !strings.Contains(sanitizedQuery, " ") &&
-		!strings.Contains(sanitizedQuery, "OR") &&
-		!strings.Contains(sanitizedQuery, "AND") &&
-		!strings.Contains(sanitizedQuery, "NOT") &&
-		!strings.Contains(sanitizedQuery, "*") &&
-		!strings.Contains(sanitizedQuery, "\"")
+	isSingleWord := !strings.Contains(searchQuery, " ") &&
+		!strings.Contains(searchQuery, "OR") &&
+		!strings.Contains(searchQuery, "AND") &&
+		!strings.Contains(searchQuery, "NOT") &&
+		!strings.Contains(searchQuery, "*") &&
+		!strings.Contains(searchQuery, "\"")
 
 	if isSingleWord {
 		// for single words, use LIKE for substring matching
@@ -525,7 +526,7 @@ func (r *ClassificationRepository) buildSearchWhereClause(searchQuery string, fi
 			)
 			AND i.classified_at IS NOT NULL`
 
-		likePattern := "%" + sanitizedQuery + "%"
+		likePattern := "%" + searchQuery + "%"
 		args = []any{likePattern, likePattern, likePattern, likePattern, likePattern}
 	} else {
 		// use FTS5 for complex queries
@@ -536,7 +537,7 @@ func (r *ClassificationRepository) buildSearchWhereClause(searchQuery string, fi
 			WHERE items_fts MATCH ?
 			AND i.classified_at IS NOT NULL`
 
-		args = []any{sanitizedQuery}
+		args = []any{r.ftsQuery(searchQuery)}
 	}
 
 	// add score filter
@@ -556,8 +557,8 @@ func (r *ClassificationRepository) buildSearchWhereClause(searchQuery string, fi
 
 	// add feed filter if specified
 	if filter.FeedName != "" {
-		whereClause += ` AND (f.title = ? OR f.title = '' AND ? LIKE '%' || REPLACE(REPLACE(SUBSTR(f.url, INSTR(f.url, '://') + 3), 'www.', ''), '/', '') || '%')`
-		args = append(args, filter.FeedName, filter.FeedName)
+		whereClause += ` AND ` + feedNameSQL + ` = ?`
+		args = append(args, filter.FeedName)
 	}
 
 	// add liked only filter if specified
@@ -566,6 +567,31 @@ func (r *ClassificationRepository) buildSearchWhereClause(searchQuery string, fi
 	}
 
 	return whereClause, args
+}
+
+// ftsQuery converts search text to a valid FTS5 query. Terms are quoted, so punctuation is never read as syntax.
+// AND, OR and NOT are operators only between two terms, a trailing * makes a prefix search.
+func (r *ClassificationRepository) ftsQuery(search string) string {
+	terms := searchTermRe.FindAllString(search, -1)
+	parts := make([]string, 0, len(terms))
+	afterTerm := false
+	for i, term := range terms {
+		if afterTerm && i < len(terms)-1 && (term == "AND" || term == "OR" || term == "NOT") {
+			parts = append(parts, term)
+			afterTerm = false
+			continue
+		}
+		quoted := `"` + strings.Trim(term, `"*`) + `"`
+		if strings.HasSuffix(term, "*") {
+			quoted += "*"
+		}
+		parts = append(parts, quoted)
+		afterTerm = true
+	}
+	if len(parts) == 0 {
+		return `""` // matches nothing, while an empty query is a syntax error
+	}
+	return strings.Join(parts, " ")
 }
 
 // SearchItems searches for items using full-text search
@@ -577,7 +603,7 @@ func (r *ClassificationRepository) SearchItems(ctx context.Context, searchQuery 
 	query := `
 		SELECT 
 			i.*,
-			f.title as feed_title,
+			` + feedNameSQL + ` as feed_title,
 			f.url as feed_url` + where
 
 	// add sorting

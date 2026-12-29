@@ -2,14 +2,32 @@ package repository
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/go-pkgz/repeater/v2"
 	"github.com/jmoiron/sqlx"
+	"modernc.org/sqlite"
 
 	"github.com/umputun/newscope/pkg/domain"
 )
+
+// feedNameSQL is the displayed name of a feed: its title, or the host name of its url when it has none
+const feedNameSQL = `COALESCE(NULLIF(f.title, ''), feed_host(f.url))`
+
+// errFeedHost is the result of adding the feed_host sql function. The driver gives functions only
+// to connections opened later, so it is added before any repository can exist.
+var errFeedHost = sqlite.RegisterDeterministicScalarFunction("feed_host", 1,
+	func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		feedURL, ok := args[0].(string)
+		if !ok {
+			return "", nil
+		}
+		return feedHost(feedURL), nil
+	})
 
 // FeedRepository handles feed-related database operations
 type FeedRepository struct {
@@ -208,10 +226,7 @@ func (r *FeedRepository) DeleteFeed(ctx context.Context, id int64) error {
 func (r *FeedRepository) GetActiveFeedNames(ctx context.Context, minScore float64) ([]string, error) {
 	query := `
 		SELECT DISTINCT 
-			CASE 
-				WHEN f.title != '' THEN f.title
-				ELSE REPLACE(REPLACE(SUBSTR(f.url, INSTR(f.url, '://') + 3), 'www.', ''), '/', '')
-			END as feed_name
+			` + feedNameSQL + ` as feed_name
 		FROM items i
 		JOIN feeds f ON i.feed_id = f.id
 		WHERE i.relevance_score >= ?
@@ -241,4 +256,12 @@ func (r *FeedRepository) toDomainFeed(sqlFeed *feedSQL) *domain.Feed {
 		Enabled:       sqlFeed.Enabled,
 		CreatedAt:     sqlFeed.CreatedAt,
 	}
+}
+
+// feedHost returns the host name of a feed url without the www prefix, or the url itself when it has no host
+func feedHost(feedURL string) string {
+	if u, err := url.Parse(feedURL); err == nil && u.Hostname() != "" {
+		return strings.TrimPrefix(u.Hostname(), "www.")
+	}
+	return feedURL
 }

@@ -1454,3 +1454,123 @@ func TestClassificationRepository_SearchItems(t *testing.T) {
 		})
 	}
 }
+
+func TestClassificationRepository_SearchItemsSyntax(t *testing.T) {
+	repos, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	feed := createTestFeed(t, repos, "News")
+	for i, title := range []string{"what's new in node.js news", "new things, what is node", "c++ tips and tricks",
+		"exact phrase here", "phrase exact order", "golang programming"} {
+		item := &domain.Item{FeedID: feed.ID, GUID: fmt.Sprintf("g%d", i), Title: title, Link: fmt.Sprintf("https://example.com/%d", i),
+			Published: time.Date(2026, 1, 10-i, 0, 0, 0, 0, time.UTC)}
+		require.NoError(t, repos.Item.CreateItem(t.Context(), item))
+		require.NoError(t, repos.Item.UpdateItemProcessed(t.Context(), item.ID, &domain.ExtractedContent{},
+			&domain.Classification{Score: 5}))
+	}
+
+	tests := []struct {
+		query string
+		want  []string
+	}{
+		{query: "what's new", want: []string{"what's new in node.js news"}},
+		{query: "node.js news", want: []string{"what's new in node.js news"}},
+		{query: "c++ tips", want: []string{"c++ tips and tricks"}},
+		{query: "tips + tricks", want: []string{"c++ tips and tricks"}},
+		{query: `"exact phrase"`, want: []string{"exact phrase here"}},
+		{query: "exact phrase", want: []string{"exact phrase here", "phrase exact order"}},
+		{query: "golang OR tips", want: []string{"c++ tips and tricks", "golang programming"}},
+		{query: "golang AND programming", want: []string{"golang programming"}},
+		{query: "node NOT things", want: []string{"what's new in node.js news"}},
+		{query: `"exact phrase" OR golang`, want: []string{"exact phrase here", "golang programming"}},
+		{query: "prog*", want: []string{"golang programming"}},
+		{query: `"golang prog"*`, want: []string{"golang programming"}},
+		{query: `"golang programming`, want: []string{"golang programming"}},
+		{query: "title:golang programming (x", want: nil},
+		{query: "golang OR", want: nil},
+		{query: "OR golang", want: nil},
+		{query: "golang OR OR", want: []string{"golang programming"}},
+		{query: "golang AND NOT tips", want: nil},
+		{query: `golang OR "`, want: nil},
+		{query: "* tips", want: []string{"c++ tips and tricks"}},
+		{query: `"" tips`, want: []string{"c++ tips and tricks"}},
+		{query: "*", want: nil},
+		{query: `"`, want: nil},
+		{query: `""`, want: nil},
+		{query: `" "`, want: nil},
+		{query: "golang \x00programming", want: []string{"golang programming"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			filter := &domain.ItemFilter{Limit: 10}
+			items, err := repos.Classification.SearchItems(t.Context(), tt.query, filter)
+			require.NoError(t, err)
+			var titles []string
+			for _, item := range items {
+				titles = append(titles, item.Title)
+			}
+			assert.Equal(t, tt.want, titles)
+
+			count, err := repos.Classification.GetSearchItemsCount(t.Context(), tt.query, filter)
+			require.NoError(t, err)
+			assert.Equal(t, len(tt.want), count)
+		})
+	}
+}
+
+func TestClassificationRepository_FeedNameMatchesFilter(t *testing.T) {
+	tests := []struct {
+		name  string
+		title string
+		url   string
+		want  string
+	}{
+		{name: "title", title: "Tech News Daily", url: "https://technews.com/feed.xml", want: "Tech News Daily"},
+		{name: "www stripped", url: "https://www.example.com/rss", want: "example.com"},
+		{name: "subdomain kept", url: "https://blog.github.com/feed.atom", want: "blog.github.com"},
+		{name: "port dropped", url: "http://localhost:8080/rss", want: "localhost"},
+		{name: "query without a path", url: "https://example.com?key=secret", want: "example.com"},
+		{name: "user info dropped", url: "https://user:secret@example.com/rss", want: "example.com"},
+		{name: "not a url", url: "not-a-url", want: "not-a-url"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repos, cleanup := setupTestDB(t)
+			defer cleanup()
+			feed := &domain.Feed{URL: tt.url, Title: tt.title, Enabled: true}
+			require.NoError(t, repos.Feed.CreateFeed(t.Context(), feed))
+			item := &domain.Item{FeedID: feed.ID, GUID: "g", Title: "golang", Link: "https://example.com/1", Published: time.Now()}
+			require.NoError(t, repos.Item.CreateItem(t.Context(), item))
+			require.NoError(t, repos.Item.UpdateItemProcessed(t.Context(), item.ID, &domain.ExtractedContent{},
+				&domain.Classification{Score: 5}))
+
+			names, err := repos.Feed.GetActiveFeedNames(t.Context(), 0)
+			require.NoError(t, err)
+			assert.Equal(t, []string{tt.want}, names)
+
+			single, err := repos.Classification.GetClassifiedItem(t.Context(), item.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, single.FeedName)
+
+			filter := &domain.ItemFilter{FeedName: tt.want, Limit: 10}
+			items, err := repos.Classification.GetClassifiedItems(t.Context(), filter)
+			require.NoError(t, err)
+			require.Len(t, items, 1)
+			assert.Equal(t, tt.want, items[0].FeedName)
+
+			found, err := repos.Classification.SearchItems(t.Context(), "golang", filter)
+			require.NoError(t, err)
+			require.Len(t, found, 1)
+			assert.Equal(t, tt.want, found[0].FeedName)
+
+			count, err := repos.Classification.GetClassifiedItemsCount(t.Context(), filter)
+			require.NoError(t, err)
+			assert.Equal(t, 1, count)
+			count, err = repos.Classification.GetSearchItemsCount(t.Context(), "golang", filter)
+			require.NoError(t, err)
+			assert.Equal(t, 1, count)
+		})
+	}
+}
