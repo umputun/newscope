@@ -69,7 +69,7 @@
     <section class="rss-section">
         <h3>🔧 Custom RSS Feed Builder</h3>
         <div class="rss-builder">
-            <div class="builder-controls">
+            <div class="builder-controls" hx-sync="this:replace">
                 <div class="form-group">
                     <label for="rss-topic">Topic (optional):</label>
                     <select id="rss-topic" name="topic"
@@ -179,7 +179,9 @@ document.addEventListener('DOMContentLoaded', function() {
             const url = btn.getAttribute('data-copy') || urlElement.textContent;
             const fullUrl = '{{.BaseURL}}' + url;
             
-            navigator.clipboard.writeText(fullUrl).then(function() {
+            // navigator.clipboard can be missing over plain http from another machine
+            const written = navigator.clipboard ? navigator.clipboard.writeText(fullUrl) : Promise.reject(new Error('no clipboard'));
+            written.then(function() {
                 const originalText = btn.textContent;
                 btn.textContent = '✅';
                 btn.style.background = '#28a745';
@@ -189,7 +191,6 @@ document.addEventListener('DOMContentLoaded', function() {
                     btn.style.background = '';
                 }, 2000);
             }).catch(function() {
-                // Fallback for older browsers
                 const textArea = document.createElement('textarea');
                 textArea.value = fullUrl;
                 textArea.style.position = 'fixed';
