@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -164,6 +165,7 @@ func New(cfg ConfigProvider, database Database, scheduler Scheduler, version str
 		},
 		"printf":       fmt.Sprintf,
 		"unescapeHTML": html.UnescapeString,
+		"pathEscape":   url.PathEscape,
 		"safeHTML": func(s string) template.HTML {
 			// fix common content extraction issues before sanitization
 

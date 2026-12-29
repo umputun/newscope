@@ -1569,6 +1569,55 @@ func TestServer_DeleteTopicHandler(t *testing.T) {
 	})
 }
 
+// a space in the link was written as plus, so such a topic could not be removed.
+func TestServer_DeleteTopicLink(t *testing.T) {
+	deleteLinks := func(body string) []string {
+		var links []string
+		for _, m := range regexp.MustCompile(`hx-delete="(/api/v1/topics/[^"]+)"`).FindAllStringSubmatch(body, -1) {
+			links = append(links, html.UnescapeString(m[1]))
+		}
+		return links
+	}
+
+	for topicType, key := range map[string]string{
+		"preferred": domain.SettingPreferredTopics, "avoided": domain.SettingAvoidedTopics,
+	} {
+		t.Run(topicType, func(t *testing.T) {
+			settings := map[string]string{key: `["machine learning", "machine+learning", "ai/ml", "100% go?", "r&d"]`}
+			database := &mocks.DatabaseMock{
+				GetSettingFunc: func(_ context.Context, key string) (string, error) { return settings[key], nil },
+				SetSettingFunc: func(_ context.Context, key, value string) error {
+					settings[key] = value
+					return nil
+				},
+				GetTopicsFunc: func(context.Context) ([]string, error) { return nil, nil },
+			}
+			cfg := &mocks.ConfigProviderMock{
+				GetServerConfigFunc: func() (string, time.Duration) { return ":8080", 30 * time.Second },
+				GetFullConfigFunc:   func() *config.Config { return &config.Config{} },
+			}
+			srv := testServer(t, cfg, database, &mocks.SchedulerMock{TriggerPreferenceUpdateFunc: func() {}})
+
+			w := httptest.NewRecorder()
+			srv.router.ServeHTTP(w, httptest.NewRequest("GET", "/settings", http.NoBody))
+			require.Equal(t, http.StatusOK, w.Code)
+
+			for _, left := range []string{
+				`["machine+learning","ai/ml","100% go?","r\u0026d"]`, `["ai/ml","100% go?","r\u0026d"]`,
+				`["100% go?","r\u0026d"]`, `["r\u0026d"]`, `null`,
+			} {
+				links := deleteLinks(w.Body.String())
+				require.NotEmpty(t, links)
+				w = httptest.NewRecorder()
+				srv.router.ServeHTTP(w, httptest.NewRequest("DELETE", links[0], http.NoBody))
+				require.Equal(t, http.StatusOK, w.Code, links[0])
+				require.Equal(t, left, settings[key], links[0])
+			}
+			assert.Empty(t, deleteLinks(w.Body.String()))
+		})
+	}
+}
+
 func TestServer_PreferenceHandlers(t *testing.T) {
 	cfg := &mocks.ConfigProviderMock{
 		GetServerConfigFunc: func() (string, time.Duration) {
