@@ -43,7 +43,7 @@ const (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-//go:embed static/css/* static/img/*
+//go:embed static/css/* static/img/* static/js/*
 var staticFS embed.FS
 
 // Server represents HTTP server instance

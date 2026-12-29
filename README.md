@@ -192,6 +192,12 @@ docker run -d \
 docker-compose up -d
 ```
 
+### Network access
+
+Newscope has no login. Anyone who can reach its port can read the articles and change the feeds and settings, so do not open the port to everyone. Keep it on a private network, or put it behind a reverse proxy that asks for a login.
+
+The server downloads the feeds itself. With `extraction.enabled: true` it also downloads the article links it finds in them.
+
 ## Configuration
 
 Create `config.yml`:
