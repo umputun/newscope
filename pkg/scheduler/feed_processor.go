@@ -101,8 +101,9 @@ func (fp *FeedProcessor) ProcessingWorker(ctx context.Context, items <-chan doma
 				return
 			}
 
-			// extract content for the item first
-			fp.extractContent(ctx, &item)
+			if !item.ContentExtracted {
+				fp.extractContent(ctx, &item)
+			}
 			batch = append(batch, item)
 
 			// process batch if full

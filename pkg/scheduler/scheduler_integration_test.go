@@ -131,12 +131,12 @@ func TestScheduler_Integration_FullWorkflow(t *testing.T) {
 	}
 
 	// add new mocks for startup processing
-	itemManager.GetItemsNeedingExtractionFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-		return []domain.Item{}, nil
+	itemManager.GetItemIDsNeedingExtractionFunc = func(ctx context.Context) ([]int64, error) {
+		return nil, nil
 	}
 
-	itemManager.GetUnclassifiedItemsFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-		return []domain.Item{}, nil
+	itemManager.GetUnclassifiedItemIDsFunc = func(ctx context.Context) ([]int64, error) {
+		return nil, nil
 	}
 
 	itemManager.GetItemWithExtractedContentFunc = func(ctx context.Context, id int64) (*domain.Item, error) {
@@ -371,12 +371,12 @@ func TestScheduler_Integration_ErrorHandling(t *testing.T) {
 	}
 
 	// add new mocks for startup processing
-	itemManager.GetItemsNeedingExtractionFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-		return []domain.Item{}, nil
+	itemManager.GetItemIDsNeedingExtractionFunc = func(ctx context.Context) ([]int64, error) {
+		return nil, nil
 	}
 
-	itemManager.GetUnclassifiedItemsFunc = func(ctx context.Context, limit int) ([]domain.Item, error) {
-		return []domain.Item{}, nil
+	itemManager.GetUnclassifiedItemIDsFunc = func(ctx context.Context) ([]int64, error) {
+		return nil, nil
 	}
 
 	// create scheduler
