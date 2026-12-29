@@ -104,7 +104,9 @@ CREATE TRIGGER IF NOT EXISTS items_fts_delete AFTER DELETE ON items BEGIN
     DELETE FROM items_fts WHERE rowid = old.id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS items_fts_update AFTER UPDATE ON items BEGIN
+-- dropped first because existing databases have it on every update, scores and feedback included
+DROP TRIGGER IF EXISTS items_fts_update;
+CREATE TRIGGER items_fts_update AFTER UPDATE OF title, description, content, extracted_content, summary ON items BEGIN
     INSERT OR REPLACE INTO items_fts(rowid, title, description, content, extracted_content, summary)
     VALUES (new.id, 
             COALESCE(new.title, ''), 
