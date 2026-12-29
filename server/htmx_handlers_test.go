@@ -234,6 +234,7 @@ func TestServer_htmxUpdateKeepsControlsState(t *testing.T) {
 			w := httptest.NewRecorder()
 			srv.router.ServeHTTP(w, req)
 			require.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, "HX-Request", w.Header().Get("Vary"))
 
 			for _, id := range []string{"topic-filter", "feed-filter", "liked-toggle"} {
 				_, tag, found := strings.Cut(w.Body.String(), `id="`+id+`"`)

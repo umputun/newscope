@@ -16,8 +16,9 @@ import (
 	"github.com/umputun/newscope/pkg/domain"
 )
 
-// searchTermRe matches a quoted phrase with an optional prefix mark, or a single word
-var searchTermRe = regexp.MustCompile(`"[^"]*"\*?|[^\s"]+`)
+// searchTermRe matches a quoted phrase with an optional prefix mark, or a single word. NUL separates terms,
+// FTS5 would end the query at it.
+var searchTermRe = regexp.MustCompile(`"[^"\x00]*"\*?|[^\s"\x00]+`)
 
 // ClassificationRepository handles classification-related database operations
 type ClassificationRepository struct {

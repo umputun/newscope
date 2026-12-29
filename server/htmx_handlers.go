@@ -102,6 +102,7 @@ type commonPageData struct {
 // articlesHandler displays the main articles page
 func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	w.Header().Set("Vary", "HX-Request") // same url for page and partial, the browser must not mix them up on back
 
 	// get query parameters
 	minScore := 0.0
@@ -834,6 +835,7 @@ func (s *Server) renderTopicsListWithDropdowns(ctx context.Context, w http.Respo
 // searchHandler handles search requests
 func (s *Server) searchHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	w.Header().Set("Vary", "HX-Request") // same url for page and partial, the browser must not mix them up on back
 
 	// get search query
 	searchQuery := strings.TrimSpace(r.URL.Query().Get("q"))

@@ -36,8 +36,8 @@ func NewRepositories(ctx context.Context, cfg Config) (*Repositories, error) {
 		cfg.DSN = "file:newscope.db?cache=shared&mode=rwc&_txlock=immediate"
 	}
 
-	if err := registerFeedHost(); err != nil {
-		return nil, fmt.Errorf("register feed_host function: %w", err)
+	if errFeedHost != nil {
+		return nil, fmt.Errorf("register feed_host function: %w", errFeedHost)
 	}
 
 	// busy_timeout and foreign_keys are per-connection settings, in the dsn the driver applies them to every

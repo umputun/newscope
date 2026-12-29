@@ -1498,6 +1498,7 @@ func TestClassificationRepository_SearchItemsSyntax(t *testing.T) {
 		{query: `"`, want: nil},
 		{query: `""`, want: nil},
 		{query: `" "`, want: nil},
+		{query: "golang \x00programming", want: []string{"golang programming"}},
 	}
 
 	for _, tt := range tests {

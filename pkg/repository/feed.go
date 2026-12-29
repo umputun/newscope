@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-pkgz/repeater/v2"
@@ -16,22 +15,19 @@ import (
 	"github.com/umputun/newscope/pkg/domain"
 )
 
-// feedNameSQL is the displayed name of a feed: its title, or the host name of its url when it has none.
-// Every query that shows or filters by feed name uses it, so the names always match.
+// feedNameSQL is the displayed name of a feed: its title, or the host name of its url when it has none
 const feedNameSQL = `COALESCE(NULLIF(f.title, ''), feed_host(f.url))`
 
-// registerFeedHost adds the feed_host sql function. The driver keeps functions for the whole process
-// and refuses a second registration.
-var registerFeedHost = sync.OnceValue(func() error {
-	return sqlite.RegisterDeterministicScalarFunction("feed_host", 1,
-		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			feedURL, ok := args[0].(string)
-			if !ok {
-				return "", nil
-			}
-			return feedHost(feedURL), nil
-		})
-})
+// errFeedHost is the result of adding the feed_host sql function. The driver gives functions only
+// to connections opened later, so it is added before any repository can exist.
+var errFeedHost = sqlite.RegisterDeterministicScalarFunction("feed_host", 1,
+	func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		feedURL, ok := args[0].(string)
+		if !ok {
+			return "", nil
+		}
+		return feedHost(feedURL), nil
+	})
 
 // FeedRepository handles feed-related database operations
 type FeedRepository struct {
