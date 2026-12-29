@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -246,6 +248,75 @@ func TestServer_htmxUpdateKeepsControlsState(t *testing.T) {
 				}
 			}
 			assert.Equal(t, tt.likedOnly, strings.Contains(w.Body.String(), likedInput))
+		})
+	}
+}
+
+func TestServer_filterLinksKeepState(t *testing.T) {
+	article := domain.ClassifiedItem{Item: &domain.Item{ID: 1, Title: "title", Link: "https://example.com"},
+		FeedName: "Test Feed", Classification: &domain.Classification{Score: 6, Topics: []string{"tech"}}}
+	database := &mocks.DatabaseMock{
+		GetClassifiedItemsWithFiltersFunc: func(context.Context, domain.ArticlesRequest) ([]domain.ClassifiedItem, error) {
+			return []domain.ClassifiedItem{article}, nil
+		},
+		GetClassifiedItemsCountFunc: func(context.Context, domain.ArticlesRequest) (int, error) { return 3, nil },
+		SearchItemsFunc: func(context.Context, string, domain.ArticlesRequest) ([]domain.ClassifiedItem, error) {
+			return []domain.ClassifiedItem{article}, nil
+		},
+		GetSearchItemsCountFunc: func(context.Context, string, domain.ArticlesRequest) (int, error) { return 3, nil },
+		GetTopicsFilteredFunc:   func(context.Context, float64) ([]string, error) { return []string{"tech"}, nil },
+		GetActiveFeedNamesFunc:  func(context.Context, float64) ([]string, error) { return []string{"Test Feed"}, nil },
+	}
+	fullConfig := &config.Config{}
+	fullConfig.Server.PageSize = 1
+	cfg := &mocks.ConfigProviderMock{
+		GetServerConfigFunc: func() (string, time.Duration) { return ":8080", 30 * time.Second },
+		GetFullConfigFunc:   func() *config.Config { return fullConfig },
+	}
+	srv := New(cfg, database, &mocks.SchedulerMock{}, "1.0.0", false)
+
+	get := func(t *testing.T, target string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
+		req.Header.Set("HX-Request", "true")
+		w := httptest.NewRecorder()
+		srv.router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code)
+		return w.Body.String()
+	}
+
+	t.Run("page links encode query values", func(t *testing.T) {
+		params := url.Values{"q": {"c++ & c#"}, "sort": {"source+score"}, "topic": {"r&d"}, "feed": {"A + B"}, "score": {"0"}}
+		body := get(t, "/search?page=2&"+params.Encode())
+		links := regexp.MustCompile(`href="(/search\?page=[^"]*)"`).FindAllStringSubmatch(body, -1)
+		require.Len(t, links, 6)
+		assert.NotContains(t, body, `hx-get="/search?page=`)
+		for _, link := range links {
+			u, err := url.Parse(html.UnescapeString(link[1]))
+			require.NoError(t, err)
+			for key := range params {
+				assert.Equal(t, params.Get(key), u.Query().Get(key), "%s in %s", key, link[1])
+			}
+		}
+	})
+
+	t.Run("card links send search and liked state", func(t *testing.T) {
+		includes := regexp.MustCompile(`class="[^"]*clickable-(?:feed|topic)"[^>]*hx-get="([^"]*)"[^>]*hx-include="([^"]*)"`).
+			FindAllStringSubmatch(get(t, "/search?q=golang"), -1)
+		require.Len(t, includes, 3)
+		for _, include := range includes {
+			assert.Equal(t, "?page=1", include[1])
+			assert.Contains(t, include[2], "#search-query")
+			assert.Contains(t, include[2], "#liked-toggle")
+		}
+	})
+
+	for _, endpoint := range []string{"/articles?", "/search?q=golang&"} {
+		t.Run("selection outside the score filter stays listed, "+endpoint, func(t *testing.T) {
+			body := get(t, endpoint+"score=8&topic=rust&feed=Other")
+			assert.Contains(t, body, `<option value="rust" selected>`)
+			assert.Contains(t, body, `<option value="Other" selected>`)
+			assert.Equal(t, 1, strings.Count(get(t, endpoint+"topic=tech"), `<option value="tech"`))
 		})
 	}
 }

@@ -37,13 +37,13 @@ func NewRepositories(ctx context.Context, cfg Config) (*Repositories, error) {
 		cfg.DSN = "file:newscope.db?cache=shared&mode=rwc&_txlock=immediate"
 	}
 
-	// busy_timeout is a per-connection setting, in the dsn the driver applies it to every pooled connection.
-	// a timeout already set in the dsn wins over the appended one.
+	// busy_timeout and foreign_keys are per-connection settings, in the dsn the driver applies them to every
+	// pooled connection. the same options already set in the dsn win over the appended ones.
 	sep := "?"
 	if strings.Contains(cfg.DSN, "?") {
 		sep = "&"
 	}
-	db, err := sqlx.Open("sqlite", cfg.DSN+sep+"_busy_timeout=5000")
+	db, err := sqlx.Open("sqlite", cfg.DSN+sep+"_busy_timeout=5000&_foreign_keys=on")
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -57,11 +57,6 @@ func NewRepositories(ctx context.Context, cfg Config) (*Repositories, error) {
 	}
 	if cfg.ConnMaxLifetime > 0 {
 		db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
-	}
-
-	// enable foreign keys
-	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
-		return nil, fmt.Errorf("enable foreign keys: %w", err)
 	}
 
 	// optimize SQLite settings

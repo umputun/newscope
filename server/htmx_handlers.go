@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -160,6 +161,7 @@ func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[WARN] failed to get topics: %v", err)
 		topics = []string{} // continue with empty topics
 	}
+	topics = s.withSelected(topics, topic)
 
 	// get active feed names
 	feeds, err := s.db.GetActiveFeedNames(ctx, minScore)
@@ -167,6 +169,7 @@ func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[WARN] failed to get feed names: %v", err)
 		feeds = []string{} // continue with empty feeds
 	}
+	feeds = s.withSelected(feeds, feedName)
 
 	// check if this is an HTMX request for partial update
 	if r.Header.Get("HX-Request") == "true" {
@@ -245,6 +248,15 @@ func (s *Server) articlesHandler(w http.ResponseWriter, r *http.Request) {
 		s.respondWithError(w, http.StatusInternalServerError, "Failed to render page", err)
 		return
 	}
+}
+
+// withSelected adds the selected value to dropdown options when the score filter leaves it out,
+// otherwise the dropdown shows "all" while the selection still filters the articles.
+func (s *Server) withSelected(options []string, selected string) []string {
+	if selected == "" || slices.Contains(options, selected) {
+		return options
+	}
+	return append([]string{selected}, options...)
 }
 
 // handleHTMXArticlesRequest handles HTMX requests for articles page
@@ -889,6 +901,7 @@ func (s *Server) searchHandler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[WARN] failed to get topics: %v", err)
 		topics = []string{} // continue with empty topics
 	}
+	topics = s.withSelected(topics, topic)
 
 	// get active feed names
 	feeds, err := s.db.GetActiveFeedNames(ctx, minScore)
@@ -896,6 +909,7 @@ func (s *Server) searchHandler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[WARN] failed to get feed names: %v", err)
 		feeds = []string{} // continue with empty feeds
 	}
+	feeds = s.withSelected(feeds, feedName)
 
 	// check if this is an HTMX request for partial update
 	if r.Header.Get("HX-Request") == "true" {
