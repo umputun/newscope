@@ -187,6 +187,57 @@ func TestNewRepositories_FeedDeleteCascadesOnEveryConnection(t *testing.T) {
 	}
 }
 
+func TestNewRepositories_SearchIndexUpdatedOnTextChangeOnly(t *testing.T) {
+	oldTrigger := `DROP TRIGGER items_fts_update;
+		CREATE TRIGGER items_fts_update AFTER UPDATE ON items BEGIN
+			INSERT OR REPLACE INTO items_fts(rowid, title, description, content, extracted_content, summary)
+			VALUES (new.id, new.title, new.description, new.content, new.extracted_content, new.summary);
+		END;`
+
+	tests := []struct {
+		name  string
+		setup string
+	}{
+		{name: "new database"},
+		{name: "database with trigger on every update", setup: oldTrigger},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{DSN: filepath.Join(t.TempDir(), "a.db")}
+			repos, err := NewRepositories(t.Context(), cfg)
+			require.NoError(t, err)
+			_, err = repos.DB.ExecContext(t.Context(), tt.setup)
+			require.NoError(t, err)
+			require.NoError(t, repos.Close())
+
+			repos, err = NewRepositories(t.Context(), cfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = repos.Close() })
+
+			feed := createTestFeed(t, repos, "feed")
+			item := &domain.Item{FeedID: feed.ID, GUID: "guid", Title: "title", Link: "https://example.com/item"}
+			require.NoError(t, repos.Item.CreateItem(t.Context(), item))
+			classification := &domain.Classification{GUID: "guid", Score: 5, Summary: "platypus"}
+			require.NoError(t, repos.Item.UpdateItemClassification(t.Context(), item.ID, classification))
+
+			found, err := repos.Classification.SearchItems(t.Context(), `"platypus"`, &domain.ItemFilter{Limit: 10})
+			require.NoError(t, err)
+			assert.Len(t, found, 1)
+
+			indexState := func() (state string) {
+				query := "SELECT group_concat(id || ':' || hex(block)) FROM items_fts_data"
+				require.NoError(t, repos.DB.GetContext(t.Context(), &state, query))
+				return state
+			}
+			before := indexState()
+			feedback := &domain.Feedback{Type: domain.FeedbackLike}
+			require.NoError(t, repos.Classification.UpdateItemFeedback(t.Context(), item.ID, feedback))
+			assert.Equal(t, before, indexState())
+		})
+	}
+}
+
 func TestRepositories_Close(t *testing.T) {
 	cfg := Config{
 		DSN:             ":memory:",
