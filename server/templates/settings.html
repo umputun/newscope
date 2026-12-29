@@ -43,7 +43,7 @@
                                     <i class="fas fa-heart"></i>
                                     {{.}}
                                     <button class="topic-delete"
-                                        hx-delete="/api/v1/topics/{{. | urlquery}}?type=preferred"
+                                        hx-delete="/api/v1/topics/{{. | pathEscape}}?type=preferred"
                                         hx-target="#preferred-topics-list"
                                         hx-confirm="Remove '{{.}}' from preferred topics?">
                                         ×
@@ -79,7 +79,7 @@
                                     <i class="fas fa-ban"></i>
                                     {{.}}
                                     <button class="topic-delete"
-                                        hx-delete="/api/v1/topics/{{. | urlquery}}?type=avoided"
+                                        hx-delete="/api/v1/topics/{{. | pathEscape}}?type=avoided"
                                         hx-target="#avoided-topics-list"
                                         hx-confirm="Remove '{{.}}' from avoided topics?">
                                         ×
