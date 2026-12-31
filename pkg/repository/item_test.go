@@ -721,6 +721,43 @@ func TestItemRepository_DeleteOldItems_KeepsUnclassified(t *testing.T) {
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
+// published is stored as utc text, a cutoff in local time shifts the age by the timezone offset
+func TestItemRepository_DeleteOldItems_LocalTimezone(t *testing.T) {
+	const age = 7 * 24 * time.Hour
+
+	for _, zone := range []string{"America/Chicago", "Asia/Tokyo"} {
+		t.Run(zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(zone)
+			require.NoError(t, err)
+			origLocal := time.Local
+			time.Local = loc
+			t.Cleanup(func() { time.Local = origLocal })
+
+			repos, cleanup := setupTestDB(t)
+			defer cleanup()
+			testFeed := createTestFeed(t, repos, "Test Feed")
+
+			expired := &domain.Item{FeedID: testFeed.ID, GUID: "expired", Title: "Expired",
+				Link: "https://example.com/expired", Published: time.Now().Add(-age - time.Hour)}
+			recent := &domain.Item{FeedID: testFeed.ID, GUID: "recent", Title: "Recent",
+				Link: "https://example.com/recent", Published: time.Now().Add(-age + time.Hour)}
+			for _, item := range []*domain.Item{expired, recent} {
+				require.NoError(t, repos.Item.CreateItem(context.Background(), item))
+				require.NoError(t, repos.Item.UpdateItemClassification(context.Background(), item.ID, &domain.Classification{Score: 1}))
+			}
+
+			deleted, err := repos.Item.DeleteOldItems(context.Background(), age, 5.0)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), deleted)
+
+			_, err = repos.Item.GetItem(context.Background(), expired.ID)
+			require.ErrorIs(t, err, sql.ErrNoRows)
+			_, err = repos.Item.GetItem(context.Background(), recent.ID)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestItemRepository_DeleteOldItems_NoItems(t *testing.T) {
 	repos, cleanup := setupTestDB(t)
 	defer cleanup()

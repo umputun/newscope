@@ -319,7 +319,7 @@ func (r *ItemRepository) ItemExistsByTitleOrURL(ctx context.Context, title, url 
 
 // DeleteOldItems removes old scored articles below the threshold without user feedback
 func (r *ItemRepository) DeleteOldItems(ctx context.Context, age time.Duration, minScore float64) (int64, error) {
-	cutoffTime := time.Now().Add(-age)
+	cutoffTime := time.Now().Add(-age).UTC().Format(SQLiteDateFormat)
 
 	query := `
 		DELETE FROM items 
