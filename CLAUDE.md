@@ -11,6 +11,7 @@
 - Coverage report: `go test -race -coverprofile=coverage.out ./... && go tool cover -func=coverage.out`
 - Normalize code comments: `command -v unfuck-ai-comments >/dev/null || go install github.com/umputun/unfuck-ai-comments@latest; unfuck-ai-comments run --fmt --skip=mocks ./...`
 - Run server in debug mode: `go run ./cmd/newscope --dbg`
+- DB schema: no migration system (removed in f1ba410); `pkg/repository/schema.sql` runs only `CREATE TABLE IF NOT EXISTS`, so a new column on an existing table needs explicit upgrade logic for existing databases
 - On completion, run: formatting, tests, and code generation
 - Never commit without running completion sequence
 
