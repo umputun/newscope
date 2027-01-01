@@ -318,6 +318,55 @@ func TestClassifier_parseResponse(t *testing.T) {
 	}
 }
 
+func TestClassifier_parseResponse_MissingScore(t *testing.T) {
+	articles := []domain.Item{{GUID: "item1"}, {GUID: "item2"}, {GUID: "item3"}}
+	zero := domain.Classification{GUID: "item2", Score: 0, Explanation: "off topic", Topics: []string{"sports"}, Summary: "two"}
+	scored := domain.Classification{GUID: "item3", Score: 7.5, Explanation: "good", Topics: []string{"golang"}, Summary: "three"}
+
+	tests := []struct {
+		name  string
+		items string
+		want  []domain.Classification
+	}{
+		{
+			name: "no score",
+			items: `[{"guid": "item1", "explanation": "no score", "topics": ["tech"], "summary": "one"},
+				{"guid": "item2", "score": 0, "explanation": "off topic", "topics": ["sports"], "summary": "two"},
+				{"guid": "item3", "score": 7.5, "explanation": "good", "topics": ["golang"], "summary": "three"}]`,
+			want: []domain.Classification{zero, scored},
+		},
+		{
+			name: "null score",
+			items: `[{"guid": "item2", "score": 0, "explanation": "off topic", "topics": ["sports"], "summary": "two"},
+				{"guid": "item1", "score": null, "explanation": "null score", "topics": ["tech"], "summary": "one"},
+				{"guid": "item3", "score": 7.5, "explanation": "good", "topics": ["golang"], "summary": "three"}]`,
+			want: []domain.Classification{zero, scored},
+		},
+		{
+			name: "capitalized keys",
+			items: `[{"GUID": "item1", "Explanation": "no score"},
+				{"GUID": "item3", "Score": 7.5, "Explanation": "good", "Topics": ["golang"], "Summary": "three"}]`,
+			want: []domain.Classification{scored},
+		},
+		{name: "no scores at all", items: `[{"guid": "item1"}, {"guid": "item2", "score": null}]`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name+", json array", func(t *testing.T) {
+			classifier := &Classifier{config: config.LLMConfig{}}
+			res, err := classifier.parseResponse(tt.items, articles)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, res)
+		})
+		t.Run(tt.name+", json object", func(t *testing.T) {
+			classifier := &Classifier{config: config.LLMConfig{Classification: config.ClassificationConfig{UseJSONMode: true}}}
+			res, err := classifier.parseResponse(`{"classifications": `+tt.items+`}`, articles)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, res)
+		})
+	}
+}
+
 func TestClassifier_RetryOnInvalidJSON(t *testing.T) {
 	attempts := 0
 	// create test server that returns invalid JSON on first attempt

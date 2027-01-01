@@ -344,17 +344,22 @@ func (c *Classifier) buildPromptWithSummary(articles []domain.Item, feedbackExam
 
 // parseResponse parses the LLM response into classifications
 func (c *Classifier) parseResponse(content string, articles []domain.Item) ([]domain.Classification, error) {
-	var classifications []domain.Classification
+	// the pointer tells a missing score from an actual 0
+	type result struct {
+		domain.Classification
+		Score *float64
+	}
+	var results []result
 
 	if c.config.Classification.UseJSONMode {
 		// parse as JSON object with classifications array
 		var resp struct {
-			Classifications []domain.Classification `json:"classifications"`
+			Classifications []result `json:"classifications"`
 		}
 		if err := json.Unmarshal([]byte(content), &resp); err != nil {
 			return nil, fmt.Errorf("failed to parse json object response: %w", err)
 		}
-		classifications = resp.Classifications
+		results = resp.Classifications
 	} else {
 		// parse as JSON array (backward compatible)
 		start := strings.Index(content, "[")
@@ -364,7 +369,7 @@ func (c *Classifier) parseResponse(content string, articles []domain.Item) ([]do
 		}
 
 		jsonStr := content[start : end+1]
-		if err := json.Unmarshal([]byte(jsonStr), &classifications); err != nil {
+		if err := json.Unmarshal([]byte(jsonStr), &results); err != nil {
 			return nil, fmt.Errorf("failed to parse json array response: %w", err)
 		}
 	}
@@ -376,16 +381,13 @@ func (c *Classifier) parseResponse(content string, articles []domain.Item) ([]do
 	}
 
 	var valid []domain.Classification
-	for _, class := range classifications {
-		if guidMap[class.GUID] {
-			// ensure score is in valid range
-			if class.Score < 0 {
-				class.Score = 0
-			} else if class.Score > 10 {
-				class.Score = 10
-			}
-			valid = append(valid, class)
+	for _, res := range results {
+		if !guidMap[res.GUID] || res.Score == nil {
+			continue
 		}
+		class := res.Classification
+		class.Score = max(0, min(*res.Score, 10))
+		valid = append(valid, class)
 	}
 
 	return valid, nil
